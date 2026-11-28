@@ -267,13 +267,13 @@ public sealed class MainWindow : Window
             var frame=new System.Windows.Threading.DispatcherFrame();int result=5;
             w.Dispatcher.BeginInvoke(new Action(async()=>{
                 try{await w.Play(false);result=6;}
-                catch(InvalidOperationException ex){result=ex.Message.Contains("code 7")?0:7;}
-                catch{result=8;}
+                catch(InvalidOperationException ex){result=ex.Message.Contains("code 7")?0:7;if(result!=0)Console.Error.WriteLine(ex+"\n"+w.log.Text);}
+                catch(Exception ex){Console.Error.WriteLine(ex);result=8;}
                 finally{frame.Continue=false;}
             }));
             System.Windows.Threading.Dispatcher.PushFrame(frame);
             return result;
-        }catch{return 3;}finally{try{Directory.Delete(dir,true);}catch{}}
+        }catch(Exception ex){Console.Error.WriteLine(ex);return 3;}finally{try{Directory.Delete(dir,true);}catch{}}
     }
     private void Section(Panel p,string text)=>p.Children.Add(new TextBlock{Text=text,FontWeight=FontWeights.Bold,Foreground=B("#98A8BC"),Margin=new Thickness(0,16,0,8)});
     private void Label(Panel p,string text)=>p.Children.Add(new TextBlock{Text=text,Margin=new Thickness(0,4,0,4)});
@@ -370,7 +370,7 @@ public sealed class MainWindow : Window
         if(p.ConsoleMode=="series-s")psArgs.Add("-SeriesS");
         if(p.Fg=="2")psArgs.AddRange(new[]{"-FrameGen","-FrameGenX","2","-FgType","dlss"});
         if(preload)psArgs.Add("-Preload");
-        var command="$ErrorActionPreference='Continue'; $global:LASTEXITCODE=0; & "+string.Join(" ",psArgs)+"; if (-not $?) { exit 1 }; exit $LASTEXITCODE";
+        var command="$ErrorActionPreference='Continue'; $global:LASTEXITCODE=0; & "+string.Join(" ",psArgs)+"; $ok=$?; $code=$LASTEXITCODE; if ($code -ne 0) { exit $code }; if (-not $ok) { exit 1 }; exit 0";
         var encoded=Convert.ToBase64String(Encoding.Unicode.GetBytes(command));
         status.Text="Game running";try{await Must("powershell.exe",new[]{"-NoProfile","-ExecutionPolicy","Bypass","-EncodedCommand",encoded},dir);Say("Game exited.");}
         finally{ReadSettings(p);LoadGraphics(p);SaveStore();}
