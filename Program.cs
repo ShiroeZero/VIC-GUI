@@ -325,7 +325,7 @@ public sealed class MainWindow : Window
         try{
             Directory.CreateDirectory(dir);
             if(!LauncherUpdater.SelfTest())return 17;
-            if(!LegacyStatusAllowed(" M crates/victory-gpu/src/host.rs\r\n M crates/victory-gpu/src/shadow.rs\r\n?? HYBRID.md\r\n")||LegacyStatusAllowed(" M Cargo.toml\n?? HYBRID.md\n")||LegacyStatusAllowed("?? HYBRID.md\n?? other-file\n"))return 18;
+            if(!LegacyStatusAllowed(" M crates/victory-gpu/src/host.rs\r\n M crates/victory-gpu/src/shadow.rs\r\n?? HYBRID.md\r\n")||!LegacyStatusAllowed(" M crates/victory-gpu/src/host.rs\n?? HYBRID.md\n?? victory-settings.txt.bak-20261128-154557-001\n")||LegacyStatusAllowed(" M Cargo.toml\n?? HYBRID.md\n")||LegacyStatusAllowed("?? HYBRID.md\n?? other-file\n"))return 18;
             var w=new MainWindow(Path.Combine(dir,"state"));
             var r=Path.Combine(dir,"repo");Directory.CreateDirectory(Path.Combine(r,"scripts"));File.WriteAllText(Path.Combine(r,"scripts","play-nvidia.ps1"),"");
             var p=w.Active();p.Repository=r;p.Dlss="balanced";p.Fg="2";
@@ -436,7 +436,7 @@ public sealed class MainWindow : Window
     private static bool LegacyStatusAllowed(string status)
     {
         var lines=status.Split(new[]{'\r','\n'},StringSplitOptions.RemoveEmptyEntries);
-        return lines.All(line=>line.Length>3&&(line.StartsWith(" M ")||line.StartsWith("M  ")||line.StartsWith("MM ")||line.StartsWith("?? "))&&LegacyPatchFiles.Contains(line[3..],StringComparer.Ordinal))
+        return lines.All(line=>line.Length>3&&(((line.StartsWith(" M ")||line.StartsWith("M  ")||line.StartsWith("MM ")||line.StartsWith("?? "))&&LegacyPatchFiles.Contains(line[3..],StringComparer.Ordinal))||(line.StartsWith("?? ")&&Regex.IsMatch(line[3..],@"^victory-settings\.txt\.bak-[0-9-]+$"))))
             &&lines.Any(line=>line=="?? HYBRID.md");
     }
     private async Task MigrateHybrid()
