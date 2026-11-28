@@ -243,7 +243,20 @@ public sealed class MainWindow : Window
             w.ApplySettings(p);var config=File.ReadAllText(file);
             if(!config.Contains("VICTORY_CUSTOM=keep")||!config.Contains("VICTORY_MENU_DLSS=balanced")||!Directory.GetFiles(r,"victory-settings.txt.bak-*").Any())return 1;
             p.Dlss="off";ReadSettings(p);if(p.Dlss!="balanced"||w.pages.Count!=4)return 2;
-            return 0;
+            w.repo.Text=r;w.game.Text=Path.Combine(dir,"test.exe");File.WriteAllText(w.game.Text,"");
+            w.PersistCurrent();w.ShowPage("Graphics");w.ShowPage("Forks");w.ShowPage("Home");
+            if(!w.IsReady())return 4;
+            var target=Path.Combine(r,"target","release");Directory.CreateDirectory(target);File.WriteAllText(Path.Combine(target,"victory.exe"),"");
+            File.WriteAllText(Path.Combine(r,"scripts","play-nvidia.ps1"),"param([string]$Exe,[string]$Dlss,[string]$Fps,[switch]$SeriesS,[switch]$FrameGen,[int]$FrameGenX,[string]$FgType,[switch]$Preload)\nif (!(Test-Path -LiteralPath $Exe) -or !$SeriesS -or !$FrameGen -or $FrameGenX -ne 2) { exit 9 }; exit 7\n");
+            var frame=new System.Windows.Threading.DispatcherFrame();int result=5;
+            w.Dispatcher.BeginInvoke(new Action(async()=>{
+                try{await w.Play(false);result=6;}
+                catch(InvalidOperationException ex){result=ex.Message.Contains("code 7")?0:7;}
+                catch{result=8;}
+                finally{frame.Continue=false;}
+            }));
+            System.Windows.Threading.Dispatcher.PushFrame(frame);
+            return result;
         }catch{return 3;}finally{try{Directory.Delete(dir,true);}catch{}}
     }
     private void Section(Panel p,string text)=>p.Children.Add(new TextBlock{Text=text,FontWeight=FontWeights.Bold,Foreground=B("#98A8BC"),Margin=new Thickness(0,16,0,8)});
@@ -262,7 +275,7 @@ public sealed class MainWindow : Window
     private Button MakeButton(string label,bool primary)
     {
         var b=new Button{Content=label,Padding=new Thickness(12,9,12,9),Margin=new Thickness(0,0,6,6),Foreground=B("#FFFFFF"),Background=B(primary?"#245BD1":"#34465D"),BorderThickness=new Thickness(0),FontWeight=primary?FontWeights.Bold:FontWeights.Normal};
-        var template=(ControlTemplate)System.Windows.Markup.XamlReader.Parse("<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' TargetType='Button'><Border x:Name='surface' Background='{TemplateBinding Background}' CornerRadius='8' Padding='{TemplateBinding Padding}'><ContentPresenter HorizontalAlignment='{TemplateBinding HorizontalContentAlignment}' VerticalAlignment='Center' RecognizesAccessKey='True'/></Border><ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter TargetName='surface' Property='Opacity' Value='0.84'/></Trigger><Trigger Property='IsEnabled' Value='False'><Setter TargetName='surface' Property='Opacity' Value='0.42'/></Trigger></ControlTemplate.Triggers></ControlTemplate>");
+        var template=(ControlTemplate)System.Windows.Markup.XamlReader.Parse("<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='Button'><Border x:Name='surface' Background='{TemplateBinding Background}' CornerRadius='8' Padding='{TemplateBinding Padding}'><ContentPresenter HorizontalAlignment='{TemplateBinding HorizontalContentAlignment}' VerticalAlignment='Center' RecognizesAccessKey='True'/></Border><ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter TargetName='surface' Property='Opacity' Value='0.84'/></Trigger><Trigger Property='IsEnabled' Value='False'><Setter TargetName='surface' Property='Opacity' Value='0.42'/></Trigger></ControlTemplate.Triggers></ControlTemplate>");
         b.Template=template;b.Cursor=System.Windows.Input.Cursors.Hand;locked.Add(b);return b;
     }
     private void Btn(Panel p,string label,Action action){var b=MakeButton(label,false);b.Click+=(_,_)=>Safe(action);p.Children.Add(b);}
@@ -334,10 +347,6 @@ public sealed class MainWindow : Window
         var p=Active();var dir=RequireRepo(p);var script=RequireScript(p);
         if(!File.Exists(p.Game)||!string.Equals(Path.GetExtension(p.Game),".exe",StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException("Select a valid game executable.");
         ApplySettings(p);
-        var args=new List<string>{"-NoProfile","-ExecutionPolicy","Bypass","-File",script,"-Exe",Path.GetFullPath(p.Game),"-Dlss",p.Dlss,"-Fps",p.Fps};
-        if(p.ConsoleMode=="series-s")args.Add("-SeriesS");
-        if(p.Fg=="2")args.AddRange(new[]{"-FrameGen","-FrameGenX","2","-FgType","dlss"});
-        if(preload)args.Add("-Preload");
         if(!File.Exists(Path.Combine(dir,"target","release","victory.exe")))await Build(dir);
         // -File does not reliably propagate a native child exit code. Explicitly relay it.
         static string Q(string value)=>"'"+value.Replace("'","''")+"'";
