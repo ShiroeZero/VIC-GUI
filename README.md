@@ -1,3 +1,26 @@
 # VIC-GUI
 
-Independent Windows desktop launcher for VIctory-compatible local repositories. No game files, SDK binaries or assets included. Use your own legally obtained title files.
+Independent Windows desktop launcher for VIctory-compatible local repositories. No game files, keys, SDK binaries or assets included. Use your own legally obtained title files.
+
+## Installation
+
+Download the Windows x64 ZIP artifact from a successful [Actions build](https://github.com/ShiroeZero/VIC-GUI/actions), extract and run VIC-GUI.exe. No .NET installation is required for the self-contained build. Alternatively install the .NET 10 SDK and publish with:
+
+    dotnet publish VIC-GUI.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true
+
+Select an existing local repository and your game executable in the launcher. Git, Rust and MSVC are required for updating/building the compatibility layer; its NVIDIA SDK must already be installed if you want DLSS. VIC-GUI never downloads game files or executes unknown repositories automatically.
+
+## Features
+- Multiple independent local clone profiles.
+- Play and preload & play through the repository's existing PowerShell launcher.
+- Graphics configuration with backup and preservation of unrelated F1 settings.
+- Fetch upstream and show ahead/behind counts.
+- Update only by fast-forward, refusing tracked changes or divergence. Build using cargo; restore the previous executable on failure when available. Source checkout is not rolled back.
+- Live process output; open repository and log folders.
+
+Supports the upstream VIctory-NVIDIA script contract. Other forks are experimental and must offer compatible scripts. Each profile must use its own clone. Runtime saves/cache are controlled by the compatibility layer, not isolated by VIC-GUI. Saved F1 overrides can supersede command-line choices. Use Save settings before launching to apply UI selections. Close the game before updates.
+
+Local configuration: %LOCALAPPDATA%\VIC-GUI\profiles.json. No telemetry. No private file paths are committed.
+
+## Status
+Initial v0.1.0. CI builds on Windows; hardware/gameplay behavior needs local validation.
