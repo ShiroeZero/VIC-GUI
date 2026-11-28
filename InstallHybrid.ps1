@@ -3,8 +3,9 @@ param([Parameter(Mandatory)][string]$Destination,[switch]$SkipBuild)
 $ErrorActionPreference='Stop'
 $Destination=[IO.Path]::GetFullPath($Destination)
 if(Test-Path -LiteralPath $Destination){throw "Destination exists: $Destination"}
-function Git([string[]]$ArgsList) {
-    & git @ArgsList
+function Invoke-HybridGit([string[]]$ArgsList) {
+    $ErrorActionPreference='Continue'
+    & git.exe @ArgsList
     if($LASTEXITCODE -ne 0){throw "Git failed: $($ArgsList -join ' ')"}
 }
 function Replace-Once([string]$Source,[string]$Before,[string]$After) {
@@ -14,13 +15,13 @@ function Replace-Once([string]$Source,[string]$Before,[string]$After) {
     $Source.Substring(0,$i)+$After+$Source.Substring($i+$Before.Length)
 }
 $base='f4608f0c5d139e0da4f9a47ecfd4be833d264a39'
-Git @('-c','core.autocrlf=false','clone','--no-checkout','https://github.com/trustno1-coder/VIctory-NVIDIA.git',$Destination)
+Invoke-HybridGit @('-c','core.autocrlf=false','clone','--no-checkout','https://github.com/trustno1-coder/VIctory-NVIDIA.git',$Destination)
 Push-Location $Destination
 try{
-    Git @('config','core.autocrlf','false')
-    Git @('remote','rename','origin','upstream')
-    Git @('checkout','--detach',$base)
-    Git @('switch','-C','main',$base)
+    Invoke-HybridGit @('config','core.autocrlf','false')
+    Invoke-HybridGit @('remote','rename','origin','upstream')
+    Invoke-HybridGit @('checkout','--detach',$base)
+    Invoke-HybridGit @('switch','-C','main',$base)
     $shadowPath=Join-Path $Destination 'crates\victory-gpu\src\shadow.rs'
     $hostPath=Join-Path $Destination 'crates\victory-gpu\src\host.rs'
     $shadow=[IO.File]::ReadAllText($shadowPath).Replace("`r`n","`n")
@@ -111,7 +112,7 @@ fn hybrid_bury_soon(finished: u64) {
     $utf8=[Text.UTF8Encoding]::new($false)
     [IO.File]::WriteAllText($shadowPath,$shadow,$utf8)
     [IO.File]::WriteAllText($hostPath,$hostSource,$utf8)
-    Git @('diff','--check')
+    Invoke-HybridGit @('diff','--check')
     $doc=@'
 # VIctory-Hybrid experimental port
 Baseline: https://github.com/trustno1-coder/VIctory-NVIDIA/commit/f4608f0c5d139e0da4f9a47ecfd4be833d264a39
