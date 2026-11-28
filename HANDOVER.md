@@ -1,5 +1,9 @@
 # CURRENT HANDOVER — 29 November 2026 (WIB)
 
+## Renderer recovery checkpoint — 29 Nov 2026 WIB
+Engine [PR #2](https://github.com/ShiroeZero/VIctory-Hybrid/pull/2) head 5a2da3abd4fdef5de0e28ef99fdc30c58a301f0d, [Windows CI](https://github.com/ShiroeZero/VIctory-Hybrid/actions/runs/46175791540) in_progress. Candidate addresses descriptor texture retry readiness, incomplete CBV tables, DLSS present proxy and worker overhead; engine main remains previous validated build until candidate validation. GUI v0.6.4 unchanged; no version bump or migration. Do not force cache deletion, preload, save changes or new settings. No hardware FPS result; Wave64, high-slot remapping and lighting are unresolved.
+
+
 ## Latest release checkpoint — 29 November 2026 WIB
 - v0.6.4 published ([release](https://github.com/ShiroeZero/VIC-GUI/releases/tag/v0.6.4)); all build, smoke, legacy source and release jobs [passed](https://github.com/ShiroeZero/VIC-GUI/actions/runs/46174238096). Installation not yet confirmed. No new version bump for docs.
 - Engine candidate ecadf48 passed all eight CI validation steps and [PR #1](https://github.com/ShiroeZero/VIctory-Hybrid/pull/1) merged as 3d03adfb2d580a31e647f17d47c8b67e2c897a1f. Main merge CI [46174948421](https://github.com/ShiroeZero/VIctory-Hybrid/actions/runs/46174948421) in_progress at checkpoint. After green CI, update & build on D:\VIctory-Hybrid and play with unchanged settings, no preload. Runtime remains unverified.
