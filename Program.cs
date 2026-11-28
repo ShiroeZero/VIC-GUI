@@ -131,7 +131,7 @@ public sealed class MainWindow : Window
         var cards=new System.Windows.Controls.Primitives.UniformGrid{Columns=2,Margin=new Thickness(0,12,0,0)};
         dashboard.Children.Add(cards);
         Card(cards,"↻","Check Update","Fetch and compare upstream",async()=>await Execute(Check));
-        Card(cards,"⇩","Update & Build","Fast-forward and compile",async()=>{if(MessageBox.Show("Fetch, update and build the selected repository?","Update & Build",MessageBoxButton.YesNo)==MessageBoxResult.Yes){ShowPage("Logs");await Execute(Update);}});
+        Card(cards,"⇩","Update & Build","Fast-forward and compile",async()=>{if(MessageBox.Show("Fetch, update and build this repository?\n\n"+ProfileLabel(Active()),"Update & Build",MessageBoxButton.YesNo)==MessageBoxResult.Yes){ShowPage("Logs");await Execute(Update);}});
         Card(cards,"⚙","Graphics Settings","DLSS, frame generation and quality",()=>{ShowPage("Graphics");return Task.CompletedTask;});
         Card(cards,"◫","Preload Shaders","Prepare shaders and pipelines, then play",async()=>{if(MessageBox.Show("Preload shaders and then start the game? This may take a long time.","Preload",MessageBoxButton.YesNo)==MessageBoxResult.Yes){ShowPage("Logs");await Execute(()=>Play(true));}});
         Card(cards,"⑂","Manage Forks","Select and configure local repositories",()=>{ShowPage("Forks");return Task.CompletedTask;});
@@ -244,7 +244,7 @@ public sealed class MainWindow : Window
     private void ShowPage(string key)
     {
         if(page=="Forks"||page=="Graphics")Safe(PersistCurrent);
-        page=key;pageHost.Content=pages[key];RefreshDashboard();
+        page=key;pageHost.Content=pages[key];if(key=="Forks"&&current>=0)RefreshProfileLabels(current);RefreshDashboard();
     }
     private void Card(Panel panel,string icon,string title,string subtitle,Func<Task> action,bool disableWhenBusy=true)
     {
@@ -268,7 +268,7 @@ public sealed class MainWindow : Window
         hybridOptions.Visibility=hybrid?Visibility.Visible:Visibility.Collapsed;
         if(hybrid)summary.Text+="  ·  HYBRID "+p.HybridMode.ToUpperInvariant();
         string rev=localCommit.Length==0?"Commit not checked":("Local "+localCommit+"  /  Upstream "+remoteCommit);
-        updateInfo.Text=rev+(lastCheck.HasValue?"  /  Checked "+lastCheck.Value.ToString("HH:mm"):"")+
+        updateInfo.Text="Repository: "+(string.IsNullOrWhiteSpace(p.Repository)?"Not selected":p.Repository)+"\n"+rev+(lastCheck.HasValue?"  /  Checked "+lastCheck.Value.ToString("HH:mm"):"")+
             (p.AutoPaused?"  /  Auto-update paused; retry Update & Build":p.BuildPending?"  /  Build pending":p.AutoUpdate?"  /  Auto-update ON":"  /  Auto-update OFF");
         readiness.Text=ready?(p.BuildPending?"●  Updated source requires a successful build":compiled?"●  Ready to play":"●  Setup valid — build required"):"○  Setup required — select paths in Manage Forks";
         readiness.Foreground=B(ready&&!p.BuildPending?"#76DBAA":"#E6B97D");
@@ -325,6 +325,9 @@ public sealed class MainWindow : Window
         try{
             Directory.CreateDirectory(dir);
             if(!LauncherUpdater.SelfTest())return 17;
+            var labelA=ProfileLabel(new Profile{Name="VIctory-Hybrid (managed)",Repository=@"D:\VIctory-Hybrid"});
+            var labelB=ProfileLabel(new Profile{Name="VIctory-Hybrid (managed)",Repository=@"D:\VIctory-Hybrid-engine"});
+            if(labelA==labelB||!labelA.EndsWith(@"D:\VIctory-Hybrid",StringComparison.Ordinal)||!labelB.EndsWith(@"D:\VIctory-Hybrid-engine",StringComparison.Ordinal)||!ProfileLabel(new Profile()).Contains("Repository not selected"))return 19;
             if(!LegacyStatusAllowed(" M crates/victory-gpu/src/host.rs\r\n M crates/victory-gpu/src/shadow.rs\r\n?? HYBRID.md\r\n")||!LegacyStatusAllowed(" M crates/victory-gpu/src/host.rs\n?? HYBRID.md\n?? victory-settings.txt.bak-20261128-154557-001\n")||LegacyStatusAllowed(" M Cargo.toml\n?? HYBRID.md\n")||LegacyStatusAllowed("?? HYBRID.md\n?? other-file\n"))return 18;
             var w=new MainWindow(Path.Combine(dir,"state"));
             var r=Path.Combine(dir,"repo");Directory.CreateDirectory(Path.Combine(r,"scripts"));File.WriteAllText(Path.Combine(r,"scripts","play-nvidia.ps1"),"");
@@ -401,9 +404,16 @@ public sealed class MainWindow : Window
         Directory.CreateDirectory(stateDir);store.Selected=Math.Max(0,current);
         var tmp=StatePath+".tmp";File.WriteAllText(tmp,JsonSerializer.Serialize(store,new JsonSerializerOptions{WriteIndented=true}));File.Move(tmp,StatePath,true);
     }
+    private static string ProfileLabel(Profile p) => p.Name+"  |  "+(string.IsNullOrWhiteSpace(p.Repository)?"Repository not selected":p.Repository);
+    private void RefreshProfileLabels(int index)
+    {
+        bool wasLoading=loading;loading=true;
+        try{profiles.ItemsSource=store.Profiles.Select(ProfileLabel).ToArray();profiles.SelectedIndex=index;}
+        finally{loading=wasLoading;}
+    }
     private void RefreshProfiles(int index)
     {
-        loading=true;profiles.ItemsSource=store.Profiles.Select(p=>p.Name).ToArray();profiles.SelectedIndex=index;loading=false;LoadProfile(index);
+        RefreshProfileLabels(index);LoadProfile(index);
     }
     private void LoadProfile(int index)
     {

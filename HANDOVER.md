@@ -6,6 +6,11 @@ Supersedes stale earlier installation instructions. User confirmed v0.6.2 then v
 - v0.6.3 game log batches UI updates every 500ms (256 pending lines) with full engine log retained in %LOCALAPPDATA%\victory\logs. User upload Hybrid-FullLog.zip is latest diagnosis, not a file to publish. User wants one GUI workflow instead of repeated commands or per-setting testing. Future useful launcher work: clearly distinguish duplicate managed profiles by path; safe export diagnostic ZIP including launch settings/build identity and log with preview/consent, no personal/game data beyond needed diagnostics; do not implement instead of engine fixes unless requested.
 - Do not bump version for documentation-only changes. Read current HEAD, release and CI; maintain cross-links and actual status. No destructive git reset/clean, no cache removal, no unapproved settings overwrite, no credentials or proprietary title files in repo. Engine runtime tests must be done on user hardware.
 
+## Candidate v0.6.4 — path-safe profile selection (29 Nov 2026 WIB)
+- Functional change: active profile choices show name and exact local repository folder; dashboard and Update & Build confirmation display repository path. Same selected index, persisted profile structure, existing cache/data and migration behavior; no auto-selection, renaming, deletion, migration or preload. Labels refresh on entering Manage Forks and explicit profile save. Smoke test checks duplicate names with distinct paths and blank repo label.
+- Candidate version 0.6.4 requires Windows build/self-test and legacy source validation before release (existing CI release gate). Do not claim published/installed until verified. Previous installed stable remains v0.6.3.
+- Engine candidate [PR #1](https://github.com/ShiroeZero/VIctory-Hybrid/pull/1), commit ecadf48a7141aa1b7535c1e2ef0ee6eba8986068; Windows [CI run 46174141184](https://github.com/ShiroeZero/VIctory-Hybrid/actions/runs/46174141184) in progress at this update. Engine main remains e44c326 until validated; do not switch the local managed clone to candidate branch or trigger preload. Engine candidate handover: https://github.com/ShiroeZero/VIctory-Hybrid/blob/hybrid-integrated-budget-correctness-20261129/HANDOVER.md . No GPU benchmark yet.
+
 ---
 
 # Historical notes (may be obsolete)
