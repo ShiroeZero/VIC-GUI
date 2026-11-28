@@ -148,7 +148,7 @@ public sealed class MainWindow : Window
         Btn(presets,"Low VRAM",()=>Preset("balanced","0"));
         Btn(presets,"Reload F1 settings",()=>{ReadSettings(Active());LoadGraphics(Active());});
         Btn(presets,"Save settings",()=>{PersistCurrent();ApplySettings(Active());Say("F1 settings saved.");ShowPage("Home");});
-        graphics.Children.Add(new TextBlock{Text="Existing unrelated F1 settings are preserved. Changes are applied on next launch. Extra experimental fork-specific settings remain in their own F1 menu.",TextWrapping=TextWrapping.Wrap,Foreground=B("#A9B3C4"),Margin=new Thickness(0,10,0,0)});
+        graphics.Children.Add(new TextBlock{Text="DLSS frame generation requires DLSS to be enabled. Existing unrelated F1 settings are preserved. Changes are applied on next launch. Extra experimental fork-specific settings remain in their own F1 menu.",TextWrapping=TextWrapping.Wrap,Foreground=B("#A9B3C4"),Margin=new Thickness(0,10,0,0)});
         pages["Graphics"]=Scroll(graphics);
         var logs=new DockPanel();
         var tools=new WrapPanel();DockPanel.SetDock(tools,Dock.Top);logs.Children.Add(tools);
@@ -161,6 +161,22 @@ public sealed class MainWindow : Window
         try{if(File.Exists(StatePath))store=JsonSerializer.Deserialize<Store>(File.ReadAllText(StatePath))??new();}catch(Exception ex){Say("Profile load failed: "+ex.Message);}
         if(store.Profiles.Count==0)store.Profiles.Add(testStateDir==null?Detect():new Profile());
         RefreshProfiles(Math.Clamp(store.Selected,0,store.Profiles.Count-1));ShowPage("Home");
+        if(testStateDir==null)Loaded+=async(_,_)=>await LoadHardware();
+    }
+    private async Task LoadHardware()
+    {
+        try{
+            var hardware=await Task.Run(()=>{
+                var cmd="$gpu=Get-CimInstance Win32_VideoController | Where-Object {$_.Name -match 'NVIDIA'} | Select-Object -First 1 -ExpandProperty Name; if (!$gpu) {$gpu='Windows GPU'}; $ram=[math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory/1GB); Write-Output ($gpu+' | '+$ram+' GB RAM')";
+                var info=new ProcessStartInfo("powershell.exe"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true};
+                foreach(var arg in new[]{"-NoProfile","-NonInteractive","-EncodedCommand",Convert.ToBase64String(Encoding.Unicode.GetBytes(cmd))})info.ArgumentList.Add(arg);
+                using var p=Process.Start(info);if(p==null)return "";
+                var output=p.StandardOutput.ReadToEndAsync();
+                if(!p.WaitForExit(8000)){try{p.Kill();}catch{}return "";}
+                return output.GetAwaiter().GetResult().Trim();
+            });
+            if(!string.IsNullOrWhiteSpace(hardware))gpuInfo.Text=hardware;
+        }catch{gpuInfo.Text="Windows x64";}
     }
     private static ScrollViewer Scroll(FrameworkElement child)=>new(){Content=child,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};
     private void ShowPage(string key)
@@ -226,7 +242,7 @@ public sealed class MainWindow : Window
         string Read(string k,string fallback)=>values.TryGetValue(k,out var v)?v:fallback;
         string mode=Read("VICTORY_MENU_CONSOLE",p.ConsoleMode);if(mode is "series-s" or "series-x")p.ConsoleMode=mode;
         string d=Read("VICTORY_MENU_DLSS",p.Dlss);if(d is "quality" or "balanced" or "performance" or "dlaa" or "off")p.Dlss=d;
-        string f=Read("VICTORY_MENU_FRAMEGEN",p.Fg);if(f is "0" or "1" or "2")p.Fg=f=="1"?"2":f;
+        string f=Read("VICTORY_MENU_FRAMEGEN",p.Fg);if(f is "0" or "1" or "2")p.Fg=f=="1"?"2":f;if(p.Dlss=="off")p.Fg="0";
         string cap=Read("VICTORY_MENU_FPS",p.Fps);if(cap is "1000" or "120" or "60" or "30")p.Fps=cap;
         p.RayTracing=Read("VICTORY_BVH_BUILDER",p.RayTracing?"1":"")=="1";p.WaterLight=Read("VICTORY_WATER_LIGHT",p.WaterLight?"":"0")!="0";
         p.Reflection=Read("VICTORY_AMBIENT_SPECULAR",p.Reflection?"1":"")=="1";p.Thin=Read("VICTORY_THIN",p.Thin?"1":"")=="1";
@@ -290,7 +306,7 @@ public sealed class MainWindow : Window
     {
         if(current<0)return;
         var p=Active();p.Name=string.IsNullOrWhiteSpace(name.Text)?"Profile":name.Text.Trim();p.Repository=repo.Text.Trim();p.Game=game.Text.Trim();
-        p.ConsoleMode=Choice(console,"series-s");p.Dlss=Choice(dlss,"balanced");p.Fg=Choice(fg,"2");p.Fps=Choice(fps,"1000");
+        p.ConsoleMode=Choice(console,"series-s");p.Dlss=Choice(dlss,"balanced");p.Fg=p.Dlss=="off"?"0":Choice(fg,"2");if(p.Dlss=="off")fg.SelectedItem="0";p.Fps=Choice(fps,"1000");
         p.RayTracing=rt.IsChecked==true;p.WaterLight=water.IsChecked==true;p.Reflection=reflection.IsChecked==true;p.Thin=thin.IsChecked==true;
         SaveStore();
     }
