@@ -19,6 +19,7 @@ public sealed class Profile
     public string Name { get; set; } = "VIctory-NVIDIA";
     public string Repository { get; set; } = "";
     public string Game { get; set; } = "";
+    public string Artwork { get; set; } = "";
     public string ConsoleMode { get; set; } = "series-s";
     public string Dlss { get; set; } = "balanced";
     public string Fg { get; set; } = "2";
@@ -36,11 +37,22 @@ public sealed class Store
 public static class Program
 {
     [STAThread]
-    public static void Main() => new Application().Run(new MainWindow());
+    public static int Main(string[] args)
+    {
+        var app=new Application();
+        if(args.Contains("--self-test")) return MainWindow.SelfTest();
+        return app.Run(new MainWindow());
+    }
 }
 public sealed class MainWindow : Window
 {
-    private readonly string stateDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VIC-GUI");
+    private readonly string stateDir;
+    private readonly TextBlock summary=new(), readiness=new(), gpuInfo=new();
+    private readonly Image artwork=new(){Stretch=Stretch.UniformToFill};
+    private readonly ContentControl pageHost=new();
+    private readonly Dictionary<string,FrameworkElement> pages=new();
+    private string page="Home";
+    private Button? playButton;
     private string StatePath => Path.Combine(stateDir, "profiles.json");
     private Store store = new();
     private readonly ComboBox profiles = new(), console = new(), dlss = new(), fg = new(), fps = new();
@@ -51,65 +63,188 @@ public sealed class MainWindow : Window
     private bool busy, loading;
     private int current = -1;
     private static SolidColorBrush B(string color) => (SolidColorBrush)new BrushConverter().ConvertFromString(color)!;
-    public MainWindow()
+    public MainWindow(string? testStateDir=null)
     {
-        Title = "VIC-GUI | VIctory Launcher";
-        Width=1100; Height=760; MinWidth=800; MinHeight=550;
+        stateDir=testStateDir??Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"VIC-GUI");
+        Title="VIC-GUI | VIctory Launcher";
+        Width=1050;Height=820;MinWidth=720;MinHeight=620;
         WindowStartupLocation=WindowStartupLocation.CenterScreen;
-        Background=B("#111720"); Foreground=B("#E7EDF5");
-        FontFamily=new FontFamily("Segoe UI"); FontSize=14;
-        Closing += (_,e) => { if(busy){e.Cancel=true; MessageBox.Show("Close the game or wait for the running operation before closing VIC-GUI.");} };
-        var root = new DockPanel {Margin=new Thickness(22)};
-        Content=root;
-        var header=new StackPanel{Margin=new Thickness(0,0,0,18)};
-        header.Children.Add(new TextBlock{Text="VIC / GUI",FontSize=30,FontWeight=FontWeights.Bold,Foreground=B("#77AEFF")});
-        header.Children.Add(new TextBlock{Text="VICTORY LAUNCHER    /    v0.1.0    /    Windows",Foreground=B("#98A8BC")});
-        DockPanel.SetDock(header,Dock.Top); root.Children.Add(header);
-        var footer=new Border{Background=B("#1C2735"),Padding=new Thickness(10),CornerRadius=new CornerRadius(6),Child=status,Margin=new Thickness(0,12,0,0)};
+        Background=B("#111318");Foreground=B("#F0F2F5");
+        FontFamily=new FontFamily("Segoe UI");FontSize=14;
+        Closing+=(_,e)=>{if(busy){e.Cancel=true;MessageBox.Show("An operation is still running. Close the game or let the operation finish.");}else Safe(PersistCurrent);};
+        var root=new DockPanel{Margin=new Thickness(26)};Content=root;
+        var header=new DockPanel{Margin=new Thickness(0,0,0,18)};
+        var brand=new StackPanel{Orientation=Orientation.Horizontal};
+        brand.Children.Add(new TextBlock{Text="◈",FontSize=28,Foreground=B("#78A9FF"),Margin=new Thickness(0,0,12,0)});
+        var brandText=new StackPanel();
+        brandText.Children.Add(new TextBlock{Text="VICTORY LAUNCHER",FontSize=21,FontWeight=FontWeights.Bold});
+        brandText.Children.Add(new TextBlock{Text="VIC-GUI  /  WINDOWS",FontSize=11,Foreground=B("#98A4B8")});brand.Children.Add(brandText);
+        var version=new TextBlock{Text="V0.2.0",Foreground=B("#A5AFC1"),VerticalAlignment=VerticalAlignment.Center};
+        DockPanel.SetDock(version,Dock.Right);header.Children.Add(version);header.Children.Add(brand);DockPanel.SetDock(header,Dock.Top);root.Children.Add(header);
+        var footer=new DockPanel{Margin=new Thickness(0,12,0,0)};
+        status.Foreground=B("#76DBAA");status.Text="Ready";status.TextWrapping=TextWrapping.Wrap;
+        gpuInfo.Foreground=B("#A5AFC1");gpuInfo.FontSize=12;gpuInfo.Text="Windows x64";
+        DockPanel.SetDock(gpuInfo,Dock.Right);footer.Children.Add(gpuInfo);footer.Children.Add(status);
         DockPanel.SetDock(footer,Dock.Bottom);root.Children.Add(footer);
-        var grid=new Grid(); grid.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1.15,GridUnitType.Star)});grid.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
-        root.Children.Add(grid);
-        var left=new StackPanel{Margin=new Thickness(0,0,14,0)};
-        var scroll=new ScrollViewer{Content=left,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
-        grid.Children.Add(scroll);
-        var right=new DockPanel{LastChildFill=true};Grid.SetColumn(right,1);grid.Children.Add(right);
-        var h=new TextBlock{Text="ACTIVITY LOG",FontWeight=FontWeights.Bold,Foreground=B("#98A8BC"),Margin=new Thickness(0,0,0,10)};
-        DockPanel.SetDock(h,Dock.Top);right.Children.Add(h);
-        log.IsReadOnly=true;log.AcceptsReturn=true;log.TextWrapping=TextWrapping.Wrap;log.VerticalScrollBarVisibility=ScrollBarVisibility.Auto;
-        log.Background=B("#0C1118");log.Foreground=B("#D3DEEA");log.BorderBrush=B("#2C394B");log.FontFamily=new FontFamily("Consolas");log.FontSize=12;
-        right.Children.Add(log);
-        Section(left,"INSTALLATION");
-        Combo(left,"Active profile",profiles,Array.Empty<string>());
-        var row=new WrapPanel();left.Children.Add(row);
+        var nav=new StackPanel{Orientation=Orientation.Horizontal,Margin=new Thickness(0,0,0,10)};
+        var home=MakeButton("←  Home",false);locked.Remove(home);home.Click+=(_,_)=>ShowPage("Home");nav.Children.Add(home);
+        var activity=MakeButton("Activity log",false);locked.Remove(activity);activity.Click+=(_,_)=>ShowPage("Logs");nav.Children.Add(activity);
+        DockPanel.SetDock(nav,Dock.Top);root.Children.Add(nav);root.Children.Add(pageHost);
+        // Home dashboard: prominent play banner and six real action cards.
+        var dashboard=new StackPanel();
+        var hero=new Border{CornerRadius=new CornerRadius(12),Background=B("#20242D"),ClipToBounds=true};
+        var heroBody=new StackPanel();hero.Child=heroBody;dashboard.Children.Add(hero);
+        var imagePanel=new Grid{Height=190,ClipToBounds=true};
+        imagePanel.Background=new LinearGradientBrush(new GradientStopCollection{new GradientStop((Color)ColorConverter.ConvertFromString("#23204C"),0),new GradientStop((Color)ColorConverter.ConvertFromString("#A84C75"),0.55),new GradientStop((Color)ColorConverter.ConvertFromString("#E9A363"),1)},90);
+        var scene=new System.Windows.Shapes.Path{Fill=B("#1C2037"),Data=Geometry.Parse("M0,160 L0,112 70,112 70,70 103,70 103,113 155,113 155,45 201,45 201,106 254,106 254,82 309,82 309,115 378,115 378,63 420,63 420,101 485,101 485,127 550,127 550,52 608,52 608,111 660,111 660,76 714,76 714,121 800,121 800,190 0,190 Z"),Stretch=Stretch.Fill,VerticalAlignment=VerticalAlignment.Bottom,Height=145,Opacity=.88};
+        var sun=new System.Windows.Shapes.Ellipse{Width=138,Height=138,Fill=B("#FFD09A"),Opacity=.8,HorizontalAlignment=HorizontalAlignment.Right,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,0,75,0)};
+        imagePanel.Children.Add(sun);imagePanel.Children.Add(scene);imagePanel.Children.Add(artwork);
+        var heroLabel=new StackPanel{VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(24,0,0,0)};
+        heroLabel.Children.Add(new TextBlock{Text="VI",FontSize=64,FontWeight=FontWeights.Black,Foreground=Brushes.White});
+        heroLabel.Children.Add(new TextBlock{Text="PLAY YOUR WAY",FontWeight=FontWeights.SemiBold,Foreground=Brushes.White});
+        imagePanel.Children.Add(heroLabel);heroBody.Children.Add(imagePanel);
+        var details=new StackPanel{Margin=new Thickness(18,12,18,16)};
+        details.Children.Add(new TextBlock{Text="Grand Theft Auto VI",FontSize=25,FontWeight=FontWeights.Bold});
+        summary.Foreground=B("#A9B3C4");summary.Margin=new Thickness(0,4,0,8);summary.TextWrapping=TextWrapping.Wrap;details.Children.Add(summary);
+        readiness.Foreground=B("#76DBAA");readiness.Margin=new Thickness(0,0,0,12);details.Children.Add(readiness);
+        playButton=MakeButton("▶  PLAY GAME",true);playButton.Height=52;playButton.FontSize=17;
+        playButton.Click+=async(_,_)=>{if(!IsReady()){ShowPage("Forks");status.Text="Select the game and repository first.";return;}await Execute(()=>Play(false));};details.Children.Add(playButton);heroBody.Children.Add(details);
+        var cards=new System.Windows.Controls.Primitives.UniformGrid{Columns=2,Margin=new Thickness(0,12,0,0)};
+        dashboard.Children.Add(cards);
+        Card(cards,"↻","Check Update","Fetch and compare upstream",async()=>await Execute(Check));
+        Card(cards,"⇩","Update & Build","Fast-forward and compile",async()=>{if(MessageBox.Show("Fetch, update and build the selected repository?","Update & Build",MessageBoxButton.YesNo)==MessageBoxResult.Yes){ShowPage("Logs");await Execute(Update);}});
+        Card(cards,"⚙","Graphics Settings","DLSS, frame generation and quality",()=>{ShowPage("Graphics");return Task.CompletedTask;});
+        Card(cards,"◫","Preload Shaders","Prepare shaders and pipelines, then play",async()=>{if(MessageBox.Show("Preload shaders and then start the game? This may take a long time.","Preload",MessageBoxButton.YesNo)==MessageBoxResult.Yes){ShowPage("Logs");await Execute(()=>Play(true));}});
+        Card(cards,"⑂","Manage Forks","Select and configure local repositories",()=>{ShowPage("Forks");return Task.CompletedTask;});
+        Card(cards,"≡","Game Logs","View output and open saved logs",()=>{ShowPage("Logs");return Task.CompletedTask;},false);
+        pages["Home"]=Scroll(dashboard);
+        var install=new StackPanel();
+        Section(install,"MANAGE FORKS");
+        Combo(install,"Active profile",profiles,Array.Empty<string>());
+        var row=new WrapPanel();install.Children.Add(row);
         Btn(row,"New profile",()=>{PersistCurrent();store.Profiles.Add(new Profile{Name="New profile"});RefreshProfiles(store.Profiles.Count-1);});
-        Btn(row,"Save profile",()=>{PersistCurrent();RefreshProfiles(current);Say("Profile saved.");});
-        Field(left,"Profile name",name);
-        Field(left,"Repository folder",repo,()=>{var d=new OpenFolderDialog{Title="Select the existing VIctory clone"};if(d.ShowDialog()==true)repo.Text=d.FolderName;});
-        Field(left,"Game executable",game,()=>{var d=new OpenFileDialog{Filter="Executable (*.exe)|*.exe",Title="Select your title executable"};if(d.ShowDialog()==true)game.Text=d.FileName;});
-        Section(left,"GRAPHICS");
-        Combo(left,"Console",console,new[]{"series-s","series-x"});
-        Combo(left,"DLSS",dlss,new[]{"quality","balanced","performance","dlaa","off"});
-        Combo(left,"Frame generation",fg,new[]{"0","2"});
-        Combo(left,"FPS cap",fps,new[]{"1000","120","60","30"});
-        foreach(var c in new[]{rt,water,reflection,thin}){c.Foreground=Foreground;c.Margin=new Thickness(0,3,0,3);left.Children.Add(c);locked.Add(c);}
-        var presets=new WrapPanel();left.Children.Add(presets);
+        Btn(row,"Save profile",()=>{PersistCurrent();RefreshProfiles(current);Say("Profile saved.");ShowPage("Home");});
+        Field(install,"Profile name",name);
+        Field(install,"Repository folder",repo,()=>{var d=new OpenFolderDialog{Title="Select existing VIctory clone"};if(d.ShowDialog()==true)repo.Text=d.FolderName;});
+        Field(install,"Game executable",game,()=>{var d=new OpenFileDialog{Filter="Executable (*.exe)|*.exe"};if(d.ShowDialog()==true)game.Text=d.FileName;});
+        var setupActions=new WrapPanel();install.Children.Add(setupActions);
+        Btn(setupActions,"Auto detect",()=>{var p=Detect();if(p.Repository.Length>0)repo.Text=p.Repository;if(p.Game.Length>0)game.Text=p.Game;PersistCurrent();ReadSettings(Active());LoadGraphics(Active());RefreshDashboard();});
+        Btn(setupActions,"Choose banner image",()=>{var d=new OpenFileDialog{Filter="Images (*.png;*.jpg;*.jpeg)|*.png;*.jpg;*.jpeg"};if(d.ShowDialog()==true){Active().Artwork=d.FileName;SaveStore();RefreshDashboard();}});
+        Btn(setupActions,"Reset banner",()=>{Active().Artwork="";SaveStore();RefreshDashboard();});
+        Btn(setupActions,"Open repository",()=>OpenDir(RequireRepo(Active())));
+        BtnAsync(setupActions,"Build only",async()=>{ShowPage("Logs");await BuildOnly();});
+        install.Children.Add(new TextBlock{Text="Each profile needs its own existing local clone. Only trusted forks with scripts/play-nvidia.ps1 are supported. Game files are never copied or downloaded.",TextWrapping=TextWrapping.Wrap,Foreground=B("#A9B3C4"),Margin=new Thickness(0,14,0,0)});
+        pages["Forks"]=Scroll(install);
+        var graphics=new StackPanel();
+        Section(graphics,"GRAPHICS SETTINGS");
+        Combo(graphics,"Console",console,new[]{"series-s","series-x"});
+        Combo(graphics,"DLSS",dlss,new[]{"quality","balanced","performance","dlaa","off"});
+        Combo(graphics,"Frame generation (official DLSS)",fg,new[]{"0","2"});
+        Combo(graphics,"FPS cap (1000 = uncapped)",fps,new[]{"1000","120","60","30"});
+        foreach(var c in new[]{rt,water,reflection,thin}){c.Foreground=Foreground;c.Margin=new Thickness(0,8,0,8);graphics.Children.Add(c);locked.Add(c);}
+        var presets=new WrapPanel();graphics.Children.Add(presets);
         Btn(presets,"Balanced",()=>Preset("quality","2"));
         Btn(presets,"Fast",()=>Preset("performance","2"));
         Btn(presets,"Low VRAM",()=>Preset("balanced","0"));
-        Btn(presets,"Save settings",()=>{PersistCurrent();ApplySettings(Active());Say("F1 settings saved.");});
-        Section(left,"PLAY & MAINTENANCE");
-        BtnAsync(left,"PLAY GAME",()=>Play(false),true);
-        var actions=new WrapPanel();left.Children.Add(actions);
-        BtnAsync(actions,"Preload & play",()=>Play(true));
-        BtnAsync(actions,"Check update",Check);
-        BtnAsync(actions,"Update & build",Update);
-        BtnAsync(actions,"Build only",BuildOnly);
-        Btn(actions,"Open repository",()=>OpenDir(RequireRepo(Active())));
-        Btn(actions,"Open game logs",()=>OpenDir(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"victory","logs")));
+        Btn(presets,"Reload F1 settings",()=>{ReadSettings(Active());LoadGraphics(Active());});
+        Btn(presets,"Save settings",()=>{PersistCurrent();ApplySettings(Active());Say("F1 settings saved.");ShowPage("Home");});
+        graphics.Children.Add(new TextBlock{Text="Existing unrelated F1 settings are preserved. Changes are applied on next launch. Extra experimental fork-specific settings remain in their own F1 menu.",TextWrapping=TextWrapping.Wrap,Foreground=B("#A9B3C4"),Margin=new Thickness(0,10,0,0)});
+        pages["Graphics"]=Scroll(graphics);
+        var logs=new DockPanel();
+        var tools=new WrapPanel();DockPanel.SetDock(tools,Dock.Top);logs.Children.Add(tools);
+        var openLogs=MakeButton("Open game log folder",false);locked.Remove(openLogs);openLogs.Click+=(_,_)=>Safe(()=>OpenDir(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"victory","logs")));tools.Children.Add(openLogs);
+        var copy=MakeButton("Copy activity log",false);locked.Remove(copy);copy.Click+=(_,_)=>Safe(()=>Clipboard.SetText(log.Text));tools.Children.Add(copy);
+        log.IsReadOnly=true;log.AcceptsReturn=true;log.TextWrapping=TextWrapping.Wrap;log.VerticalScrollBarVisibility=ScrollBarVisibility.Auto;
+        log.Background=B("#0C1118");log.Foreground=B("#D3DEEA");log.BorderBrush=B("#2C394B");log.FontFamily=new FontFamily("Consolas");log.FontSize=12;
+        logs.Children.Add(log);pages["Logs"]=logs;
         profiles.SelectionChanged+=(_,_)=>{if(loading)return;try{int i=profiles.SelectedIndex;if(i<0)return;PersistCurrent();LoadProfile(i);}catch(Exception ex){Error(ex);}};
         try{if(File.Exists(StatePath))store=JsonSerializer.Deserialize<Store>(File.ReadAllText(StatePath))??new();}catch(Exception ex){Say("Profile load failed: "+ex.Message);}
-        if(store.Profiles.Count==0)store.Profiles.Add(new Profile());
-        RefreshProfiles(Math.Clamp(store.Selected,0,store.Profiles.Count-1));
+        if(store.Profiles.Count==0)store.Profiles.Add(testStateDir==null?Detect():new Profile());
+        RefreshProfiles(Math.Clamp(store.Selected,0,store.Profiles.Count-1));ShowPage("Home");
+    }
+    private static ScrollViewer Scroll(FrameworkElement child)=>new(){Content=child,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};
+    private void ShowPage(string key)
+    {
+        if(page=="Forks"||page=="Graphics")Safe(PersistCurrent);
+        page=key;pageHost.Content=pages[key];RefreshDashboard();
+    }
+    private void Card(Panel panel,string icon,string title,string subtitle,Func<Task> action,bool disableWhenBusy=true)
+    {
+        var content=new StackPanel();
+        content.Children.Add(new TextBlock{Text=icon,FontSize=22,Foreground=B("#87B2FF")});
+        content.Children.Add(new TextBlock{Text=title,FontWeight=FontWeights.SemiBold,FontSize=16,Margin=new Thickness(0,5,0,2)});
+        content.Children.Add(new TextBlock{Text=subtitle,Foreground=B("#A9B3C4"),FontSize=12,TextWrapping=TextWrapping.Wrap});
+        var b=MakeButton(title,false);b.Content=content;b.HorizontalContentAlignment=HorizontalAlignment.Left;b.Padding=new Thickness(16,12,16,12);b.Margin=new Thickness(0,0,8,8);b.MinHeight=96;b.Background=B("#20242D");System.Windows.Automation.AutomationProperties.SetName(b,title);
+        if(!disableWhenBusy)locked.Remove(b);
+        b.Click+=async(_,_)=>{try{await action();}catch(Exception ex){Error(ex);}};panel.Children.Add(b);
+    }
+    private bool IsReady()=>current>=0&&File.Exists(Path.Combine(repo.Text.Trim(),"scripts","play-nvidia.ps1"))&&File.Exists(game.Text.Trim());
+    private void RefreshDashboard()
+    {
+        if(current<0)return;
+        var p=Active();summary.Text=p.Name+"  ·  "+(p.ConsoleMode=="series-s"?"Series S":"Series X")+"  ·  DLSS "+p.Dlss.ToUpperInvariant()+"  ·  FG "+(p.Fg=="0"?"OFF":p.Fg+"X");
+        bool ready=IsReady();bool compiled=ready&&File.Exists(Path.Combine(repo.Text.Trim(),"target","release","victory.exe"));
+        readiness.Text=ready?(compiled?"●  Ready to play":"●  Setup valid — build required"):"○  Setup required — select paths in Manage Forks";
+        readiness.Foreground=B(ready?"#76DBAA":"#E6B97D");
+        if(playButton!=null)playButton.Content=ready?"▶  PLAY GAME":"⚙  SET UP GAME";
+        try{artwork.Source=null;if(File.Exists(p.Artwork)){var bmp=new System.Windows.Media.Imaging.BitmapImage();bmp.BeginInit();bmp.CacheOption=System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;bmp.DecodePixelWidth=1400;bmp.UriSource=new Uri(Path.GetFullPath(p.Artwork));bmp.EndInit();artwork.Source=bmp;}}catch{artwork.Source=null;}
+    }
+    private static Profile Detect()
+    {
+        var p=new Profile();
+        foreach(var drive in DriveInfo.GetDrives())
+        {
+            try{
+                if(!drive.IsReady||drive.DriveType!=DriveType.Fixed)continue;
+                var root=drive.RootDirectory.FullName;
+                foreach(var dir in new[]{Path.Combine(root,"VIctory-NVIDIA"),Path.Combine(root,"Games","VIctory-NVIDIA")})
+                    if(p.Repository.Length==0&&File.Exists(Path.Combine(dir,"scripts","play-nvidia.ps1")))p.Repository=dir;
+                foreach(var folder in new[]{Path.Combine(root,"DOWNLOAD"),Path.Combine(root,"Downloads"),Path.Combine(root,"Games")})
+                {
+                    if(p.Game.Length!=0||!Directory.Exists(folder))continue;
+                    var direct=Path.Combine(folder,"game_scarlett_master.exe");
+                    if(File.Exists(direct)){p.Game=direct;continue;}
+                    foreach(var dir in Directory.EnumerateDirectories(folder).Take(500)){
+                        var file=Path.Combine(dir,"game_scarlett_master.exe");if(File.Exists(file)){p.Game=file;break;}
+                    }
+                }
+            }catch(IOException){}catch(UnauthorizedAccessException){}
+        }
+        return p;
+    }
+    private void LoadGraphics(Profile p)
+    {
+        console.SelectedItem=p.ConsoleMode;dlss.SelectedItem=p.Dlss;fg.SelectedItem=p.Fg;fps.SelectedItem=p.Fps;
+        rt.IsChecked=p.RayTracing;water.IsChecked=p.WaterLight;reflection.IsChecked=p.Reflection;thin.IsChecked=p.Thin;
+    }
+    private static void ReadSettings(Profile p)
+    {
+        if(string.IsNullOrWhiteSpace(p.Repository))return;
+        var path=Path.Combine(p.Repository,"victory-settings.txt");if(!File.Exists(path))return;
+        var values=new Dictionary<string,string>();
+        foreach(var line in File.ReadLines(path)){var m=Regex.Match(line,@"^\s*(VICTORY_[A-Z0-9_]+)\s*=(.*)$");if(m.Success)values[m.Groups[1].Value]=m.Groups[2].Value.Trim();}
+        string Read(string k,string fallback)=>values.TryGetValue(k,out var v)?v:fallback;
+        string mode=Read("VICTORY_MENU_CONSOLE",p.ConsoleMode);if(mode is "series-s" or "series-x")p.ConsoleMode=mode;
+        string d=Read("VICTORY_MENU_DLSS",p.Dlss);if(d is "quality" or "balanced" or "performance" or "dlaa" or "off")p.Dlss=d;
+        string f=Read("VICTORY_MENU_FRAMEGEN",p.Fg);if(f is "0" or "1" or "2")p.Fg=f=="1"?"2":f;
+        string cap=Read("VICTORY_MENU_FPS",p.Fps);if(cap is "1000" or "120" or "60" or "30")p.Fps=cap;
+        p.RayTracing=Read("VICTORY_BVH_BUILDER",p.RayTracing?"1":"")=="1";p.WaterLight=Read("VICTORY_WATER_LIGHT",p.WaterLight?"":"0")!="0";
+        p.Reflection=Read("VICTORY_AMBIENT_SPECULAR",p.Reflection?"1":"")=="1";p.Thin=Read("VICTORY_THIN",p.Thin?"1":"")=="1";
+    }
+    public static int SelfTest()
+    {
+        string dir=Path.Combine(Path.GetTempPath(),"vic-gui-test-"+Guid.NewGuid().ToString("N"));
+        try{
+            Directory.CreateDirectory(dir);
+            var w=new MainWindow(Path.Combine(dir,"state"));
+            var r=Path.Combine(dir,"repo");Directory.CreateDirectory(Path.Combine(r,"scripts"));File.WriteAllText(Path.Combine(r,"scripts","play-nvidia.ps1"),"");
+            var p=w.Active();p.Repository=r;p.Dlss="balanced";p.Fg="2";
+            var file=Path.Combine(r,"victory-settings.txt");File.WriteAllText(file,"VICTORY_CUSTOM=keep\nVICTORY_MENU_DLSS=off\n");
+            w.ApplySettings(p);var config=File.ReadAllText(file);
+            if(!config.Contains("VICTORY_CUSTOM=keep")||!config.Contains("VICTORY_MENU_DLSS=balanced")||!Directory.GetFiles(r,"victory-settings.txt.bak-*").Any())return 1;
+            p.Dlss="off";ReadSettings(p);if(p.Dlss!="balanced"||w.pages.Count!=4)return 2;
+            return 0;
+        }catch{return 3;}finally{try{Directory.Delete(dir,true);}catch{}}
     }
     private void Section(Panel p,string text)=>p.Children.Add(new TextBlock{Text=text,FontWeight=FontWeights.Bold,Foreground=B("#98A8BC"),Margin=new Thickness(0,16,0,8)});
     private void Label(Panel p,string text)=>p.Children.Add(new TextBlock{Text=text,Margin=new Thickness(0,4,0,4)});
@@ -127,13 +262,14 @@ public sealed class MainWindow : Window
     private Button MakeButton(string label,bool primary)
     {
         var b=new Button{Content=label,Padding=new Thickness(12,9,12,9),Margin=new Thickness(0,0,6,6),Foreground=B("#FFFFFF"),Background=B(primary?"#245BD1":"#34465D"),BorderThickness=new Thickness(0),FontWeight=primary?FontWeights.Bold:FontWeights.Normal};
-        locked.Add(b);return b;
+        var template=(ControlTemplate)System.Windows.Markup.XamlReader.Parse("<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' TargetType='Button'><Border x:Name='surface' Background='{TemplateBinding Background}' CornerRadius='8' Padding='{TemplateBinding Padding}'><ContentPresenter HorizontalAlignment='{TemplateBinding HorizontalContentAlignment}' VerticalAlignment='Center' RecognizesAccessKey='True'/></Border><ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter TargetName='surface' Property='Opacity' Value='0.84'/></Trigger><Trigger Property='IsEnabled' Value='False'><Setter TargetName='surface' Property='Opacity' Value='0.42'/></Trigger></ControlTemplate.Triggers></ControlTemplate>");
+        b.Template=template;b.Cursor=System.Windows.Input.Cursors.Hand;locked.Add(b);return b;
     }
     private void Btn(Panel p,string label,Action action){var b=MakeButton(label,false);b.Click+=(_,_)=>Safe(action);p.Children.Add(b);}
     private void BtnAsync(Panel p,string label,Func<Task> action,bool primary=false){var b=MakeButton(label,primary);b.Click+=async(_,_)=>await Execute(action);p.Children.Add(b);}
     private void Safe(Action a){try{a();}catch(Exception ex){Error(ex);}}
     private void Error(Exception ex){Say("ERROR: "+ex.Message);MessageBox.Show(ex.Message,"VIC-GUI",MessageBoxButton.OK,MessageBoxImage.Warning);}
-    private void Say(string message){log.AppendText("["+DateTime.Now.ToString("HH:mm:ss")+"] "+message+Environment.NewLine);log.ScrollToEnd();}
+    private void Say(string message){if(log.Text.Length>250000)log.Text=log.Text.Substring(log.Text.Length-150000);log.AppendText("["+DateTime.Now.ToString("HH:mm:ss")+"] "+message+Environment.NewLine);log.ScrollToEnd();}
     private Profile Active()=>current>=0&&current<store.Profiles.Count?store.Profiles[current]:throw new InvalidOperationException("Choose a profile.");
     private static string Choice(ComboBox c,string fallback)=>c.SelectedItem as string??fallback;
     private void Preset(string d,string f){console.SelectedItem="series-s";dlss.SelectedItem=d;fg.SelectedItem=f;fps.SelectedItem="1000";rt.IsChecked=false;water.IsChecked=false;reflection.IsChecked=true;thin.IsChecked=true;}
@@ -157,8 +293,7 @@ public sealed class MainWindow : Window
     private void LoadProfile(int index)
     {
         current=index;var p=Active();name.Text=p.Name;repo.Text=p.Repository;game.Text=p.Game;
-        console.SelectedItem=p.ConsoleMode;dlss.SelectedItem=p.Dlss;fg.SelectedItem=p.Fg;fps.SelectedItem=p.Fps;
-        rt.IsChecked=p.RayTracing;water.IsChecked=p.WaterLight;reflection.IsChecked=p.Reflection;thin.IsChecked=p.Thin;SaveStore();
+        ReadSettings(p);LoadGraphics(p);SaveStore();RefreshDashboard();
     }
     private static string RequireRepo(Profile p)
     {
@@ -190,7 +325,7 @@ public sealed class MainWindow : Window
     private async Task Execute(Func<Task> action)
     {
         if(busy)return;busy=true;foreach(var c in locked)c.IsEnabled=false;status.Text="Working...";
-        try{PersistCurrent();await action();status.Text="Ready";}
+        try{PersistCurrent();await action();if(status.Text=="Working..."||status.Text=="Game running")status.Text="Ready";RefreshDashboard();}
         catch(Exception ex){status.Text="Operation failed";Error(ex);}
         finally{busy=false;foreach(var c in locked)c.IsEnabled=true;}
     }
@@ -203,7 +338,17 @@ public sealed class MainWindow : Window
         if(p.ConsoleMode=="series-s")args.Add("-SeriesS");
         if(p.Fg=="2")args.AddRange(new[]{"-FrameGen","-FrameGenX","2","-FgType","dlss"});
         if(preload)args.Add("-Preload");
-        status.Text="Game running";await Must("powershell.exe",args,dir);Say("Game exited.");
+        if(!File.Exists(Path.Combine(dir,"target","release","victory.exe")))await Build(dir);
+        // -File does not reliably propagate a native child exit code. Explicitly relay it.
+        static string Q(string value)=>"'"+value.Replace("'","''")+"'";
+        var psArgs=new List<string>{Q(script),"-Exe",Q(Path.GetFullPath(p.Game)),"-Dlss",Q(p.Dlss),"-Fps",p.Fps};
+        if(p.ConsoleMode=="series-s")psArgs.Add("-SeriesS");
+        if(p.Fg=="2")psArgs.AddRange(new[]{"-FrameGen","-FrameGenX","2","-FgType","dlss"});
+        if(preload)psArgs.Add("-Preload");
+        var command="$ErrorActionPreference='Continue'; $global:LASTEXITCODE=0; & "+string.Join(" ",psArgs)+"; if (-not $?) { exit 1 }; exit $LASTEXITCODE";
+        var encoded=Convert.ToBase64String(Encoding.Unicode.GetBytes(command));
+        status.Text="Game running";try{await Must("powershell.exe",new[]{"-NoProfile","-ExecutionPolicy","Bypass","-EncodedCommand",encoded},dir);Say("Game exited.");}
+        finally{ReadSettings(p);LoadGraphics(p);SaveStore();}
     }
     private static void OpenDir(string path)
     {
@@ -215,12 +360,12 @@ public sealed class MainWindow : Window
         var psi=new ProcessStartInfo(exe){WorkingDirectory=dir,UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
         foreach(var a in args)psi.ArgumentList.Add(a);
         // Keep the existing launcher-compatible output directory even if user has CARGO_TARGET_DIR set.
-        if(exe=="cargo")psi.Environment["CARGO_TARGET_DIR"]=Path.Combine(dir,"target");
+        if(exe=="cargo"||exe=="powershell.exe"){psi.Environment["CARGO_TARGET_DIR"]=Path.Combine(dir,"target");var cargoHome=Path.Combine(Path.GetPathRoot(dir)??dir,"Cargo");if(Directory.Exists(cargoHome)&&!psi.Environment.ContainsKey("CARGO_HOME"))psi.Environment["CARGO_HOME"]=cargoHome;}
         using var process=new Process{StartInfo=psi};
         var capture=new StringBuilder();var gate=new object();
         void Line(string? s){if(s==null)return;lock(gate){if(capture.Length<500000)capture.AppendLine(s);}Dispatcher.BeginInvoke(new Action(()=>Say(s)));}
         process.OutputDataReceived+=(_,e)=>Line(e.Data);process.ErrorDataReceived+=(_,e)=>Line(e.Data);
-        Say("> "+exe+" "+string.Join(" ",args));
+        Say("> "+exe+(exe=="powershell.exe"?" [game launcher]":" "+string.Join(" ",args)));
         if(!process.Start())throw new InvalidOperationException("Could not start "+exe);
         process.BeginOutputReadLine();process.BeginErrorReadLine();await process.WaitForExitAsync();process.WaitForExit();
         lock(gate)return(process.ExitCode,capture.ToString());
@@ -241,7 +386,7 @@ public sealed class MainWindow : Window
     private async Task Check()
     {
         var dir=RequireRepo(Active());var c=await Fetch(dir);await Git(dir,"log","-1","--oneline");
-        Say(c.Behind==0?"No incoming commits.":"Update available: "+c.Behind+" commit(s).");
+        status.Text=c.Behind==0?(c.Ahead==0?"Up to date":"Local branch ahead: "+c.Ahead):"Update available: "+c.Behind+" commit(s).";Say(status.Text);
     }
     private async Task Update()
     {
@@ -264,7 +409,7 @@ public sealed class MainWindow : Window
         {
             await Must("cargo",new[]{"build","--release","--locked","-p","victory"},dir);
             if(!File.Exists(exe))throw new InvalidOperationException("Build did not produce victory.exe.");
-            Say("Build successful.");
+            Say("Build successful.");status.Text="Build successful — ready to play";
         }
         catch
         {

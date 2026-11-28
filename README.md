@@ -23,4 +23,4 @@ Supports the upstream VIctory-NVIDIA script contract. Other forks are experiment
 Local configuration: %LOCALAPPDATA%\VIC-GUI\profiles.json. No telemetry. No private file paths are committed.
 
 ## Status
-Initial v0.1.0. CI builds on Windows; hardware/gameplay behavior needs local validation.
+v0.2.0: dashboard with a customizable banner, six functional cards, automatic local path discovery, synchronized F1 settings, and Windows CI smoke test. The bundled banner is an original vector skyline; select your own artwork in Manage Forks. Hardware/gameplay behavior needs local validation.

@@ -14,6 +14,11 @@ jobs:
         with:
           dotnet-version: '10.0.x'
       - run: dotnet publish VIC-GUI.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o publish
+      - name: Smoke test launcher and settings
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath .\publish\VIC-GUI.exe -ArgumentList '--self-test' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Self-test failed: $($p.ExitCode)" }
       - uses: actions/upload-artifact@v4
         with:
           name: VIC-GUI-win-x64
