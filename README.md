@@ -24,3 +24,7 @@ Local configuration: %LOCALAPPDATA%\VIC-GUI\profiles.json. No telemetry. No priv
 
 ## Status
 v0.2.0: dashboard with a customizable banner, six functional cards, automatic local path discovery, synchronized F1 settings, and Windows CI smoke test. The bundled banner is an original vector skyline; select your own artwork in Manage Forks. Hardware/gameplay behavior needs local validation.
+
+## v0.3.0 automatic updates
+
+The selected profile checks its Git upstream at startup and every five minutes while VIC-GUI is open. Auto-update is on by default; turn it off on the dashboard. New commits are fast-forwarded and built only when idle. Checks are deferred while editing settings or when a VIctory/title/Cargo/Rust process is detected. Trusted local clones only: building remote code runs its build scripts. A failed build restores the previous executable where possible, leaves the updated source checkout intact, marks the build pending, pauses auto-update and blocks Play until a successful manual build. No reset, cache deletion or automatic game start. Manual Check Update, Update & Build and Build only remain available. The dashboard shows local and upstream commit IDs and last check time; the activity log shows incoming commit subjects. Monitoring stops when VIC-GUI closes.

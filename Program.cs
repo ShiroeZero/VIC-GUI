@@ -20,6 +20,10 @@ public sealed class Profile
     public string Repository { get; set; } = "";
     public string Game { get; set; } = "";
     public string Artwork { get; set; } = "";
+    public bool AutoUpdate { get; set; } = true;
+    public bool BuildPending { get; set; }
+    public bool AutoPaused { get; set; }
+    public string BuiltCommit { get; set; } = "";
     public string ConsoleMode { get; set; } = "series-s";
     public string Dlss { get; set; } = "balanced";
     public string Fg { get; set; } = "2";
@@ -47,7 +51,11 @@ public static class Program
 public sealed class MainWindow : Window
 {
     private readonly string stateDir;
-    private readonly TextBlock summary=new(), readiness=new(), gpuInfo=new();
+    private readonly TextBlock summary=new(), readiness=new(), gpuInfo=new(), updateInfo=new(){TextWrapping=TextWrapping.Wrap};
+    private readonly CheckBox autoUpdate=new(){Content="Automatically check, update & build every 5 minutes"};
+    private readonly System.Windows.Threading.DispatcherTimer updateTimer=new(){Interval=TimeSpan.FromMinutes(5)};
+    private string localCommit="",remoteCommit="";
+    private DateTime? lastCheck;
     private readonly Image artwork=new(){Stretch=Stretch.UniformToFill};
     private readonly ContentControl pageHost=new();
     private readonly Dictionary<string,FrameworkElement> pages=new();
@@ -71,7 +79,7 @@ public sealed class MainWindow : Window
         WindowStartupLocation=WindowStartupLocation.CenterScreen;
         Background=B("#111318");Foreground=B("#F0F2F5");
         FontFamily=new FontFamily("Segoe UI");FontSize=14;
-        Closing+=(_,e)=>{if(busy){e.Cancel=true;MessageBox.Show("An operation is still running. Close the game or let the operation finish.");}else Safe(PersistCurrent);};
+        Closing+=(_,e)=>{if(busy){e.Cancel=true;MessageBox.Show("An operation is still running. Close the game or let the operation finish.");}else {updateTimer.Stop();Safe(PersistCurrent);}};
         var root=new DockPanel{Margin=new Thickness(26)};Content=root;
         var header=new DockPanel{Margin=new Thickness(0,0,0,18)};
         var brand=new StackPanel{Orientation=Orientation.Horizontal};
@@ -79,7 +87,7 @@ public sealed class MainWindow : Window
         var brandText=new StackPanel();
         brandText.Children.Add(new TextBlock{Text="VICTORY LAUNCHER",FontSize=21,FontWeight=FontWeights.Bold});
         brandText.Children.Add(new TextBlock{Text="VIC-GUI  /  WINDOWS",FontSize=11,Foreground=B("#98A4B8")});brand.Children.Add(brandText);
-        var version=new TextBlock{Text="V0.2.0",Foreground=B("#A5AFC1"),VerticalAlignment=VerticalAlignment.Center};
+        var version=new TextBlock{Text="V0.3.0",Foreground=B("#A5AFC1"),VerticalAlignment=VerticalAlignment.Center};
         DockPanel.SetDock(version,Dock.Right);header.Children.Add(version);header.Children.Add(brand);DockPanel.SetDock(header,Dock.Top);root.Children.Add(header);
         var footer=new DockPanel{Margin=new Thickness(0,12,0,0)};
         status.Foreground=B("#76DBAA");status.Text="Ready";status.TextWrapping=TextWrapping.Wrap;
@@ -107,6 +115,9 @@ public sealed class MainWindow : Window
         details.Children.Add(new TextBlock{Text="Grand Theft Auto VI",FontSize=25,FontWeight=FontWeights.Bold});
         summary.Foreground=B("#A9B3C4");summary.Margin=new Thickness(0,4,0,8);summary.TextWrapping=TextWrapping.Wrap;details.Children.Add(summary);
         readiness.Foreground=B("#76DBAA");readiness.Margin=new Thickness(0,0,0,12);details.Children.Add(readiness);
+        updateInfo.Foreground=B("#A9B3C4");updateInfo.FontSize=12;updateInfo.Margin=new Thickness(0,0,0,10);details.Children.Add(updateInfo);
+        autoUpdate.Foreground=Foreground;autoUpdate.Margin=new Thickness(0,0,0,12);locked.Add(autoUpdate);details.Children.Add(autoUpdate);
+        autoUpdate.Click+=(_,_)=>Safe(()=>{var p=Active();p.AutoUpdate=autoUpdate.IsChecked==true;if(p.AutoUpdate)p.AutoPaused=false;SaveStore();RefreshDashboard();if(p.AutoUpdate)_=AutoTick();});
         playButton=MakeButton("▶  PLAY GAME",true);playButton.Height=52;playButton.FontSize=17;
         playButton.Click+=async(_,_)=>{if(!IsReady()){ShowPage("Forks");status.Text="Select the game and repository first.";return;}await Execute(()=>Play(false));};details.Children.Add(playButton);heroBody.Children.Add(details);
         var cards=new System.Windows.Controls.Primitives.UniformGrid{Columns=2,Margin=new Thickness(0,12,0,0)};
@@ -161,7 +172,11 @@ public sealed class MainWindow : Window
         try{if(File.Exists(StatePath))store=JsonSerializer.Deserialize<Store>(File.ReadAllText(StatePath))??new();}catch(Exception ex){Say("Profile load failed: "+ex.Message);}
         if(store.Profiles.Count==0)store.Profiles.Add(testStateDir==null?Detect():new Profile());
         RefreshProfiles(Math.Clamp(store.Selected,0,store.Profiles.Count-1));ShowPage("Home");
-        if(testStateDir==null)Loaded+=async(_,_)=>await LoadHardware();
+        if(testStateDir==null)
+        {
+            updateTimer.Tick+=async(_,_)=>await AutoTick();
+            Loaded+=async(_,_)=>{updateTimer.Start();_ = LoadHardware();await AutoTick();};
+        }
     }
     private async Task LoadHardware()
     {
@@ -200,9 +215,13 @@ public sealed class MainWindow : Window
         if(current<0)return;
         var p=Active();summary.Text=p.Name+"  ·  "+(p.ConsoleMode=="series-s"?"Series S":"Series X")+"  ·  DLSS "+p.Dlss.ToUpperInvariant()+"  ·  FG "+(p.Fg=="0"?"OFF":p.Fg+"X");
         bool ready=IsReady();bool compiled=ready&&File.Exists(Path.Combine(repo.Text.Trim(),"target","release","victory.exe"));
-        readiness.Text=ready?(compiled?"●  Ready to play":"●  Setup valid — build required"):"○  Setup required — select paths in Manage Forks";
-        readiness.Foreground=B(ready?"#76DBAA":"#E6B97D");
-        if(playButton!=null)playButton.Content=ready?"▶  PLAY GAME":"⚙  SET UP GAME";
+        autoUpdate.IsChecked=p.AutoUpdate;
+        string rev=localCommit.Length==0?"Commit not checked":("Local "+localCommit+"  /  Upstream "+remoteCommit);
+        updateInfo.Text=rev+(lastCheck.HasValue?"  /  Checked "+lastCheck.Value.ToString("HH:mm"):"")+
+            (p.AutoPaused?"  /  Auto-update paused; retry Update & Build":p.BuildPending?"  /  Build pending":p.AutoUpdate?"  /  Auto-update ON":"  /  Auto-update OFF");
+        readiness.Text=ready?(p.BuildPending?"●  Updated source requires a successful build":compiled?"●  Ready to play":"●  Setup valid — build required"):"○  Setup required — select paths in Manage Forks";
+        readiness.Foreground=B(ready&&!p.BuildPending?"#76DBAA":"#E6B97D");
+        if(playButton!=null)playButton.Content=ready?(p.BuildPending?"↻  BUILD REQUIRED":"▶  PLAY GAME"):"⚙  SET UP GAME";
         try{artwork.Source=null;if(File.Exists(p.Artwork)){var bmp=new System.Windows.Media.Imaging.BitmapImage();bmp.BeginInit();bmp.CacheOption=System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;bmp.DecodePixelWidth=1400;bmp.UriSource=new Uri(Path.GetFullPath(p.Artwork));bmp.EndInit();artwork.Source=bmp;}}catch{artwork.Source=null;}
     }
     private static Profile Detect()
@@ -262,6 +281,9 @@ public sealed class MainWindow : Window
             w.repo.Text=r;w.game.Text=Path.Combine(dir,"test.exe");File.WriteAllText(w.game.Text,"");
             w.PersistCurrent();w.ShowPage("Graphics");w.ShowPage("Forks");w.ShowPage("Home");
             if(!w.IsReady())return 4;
+            if(!CanAuto(p,false,false,false)||CanAuto(p,true,false,false)||CanAuto(p,false,true,false)||CanAuto(p,false,false,true))return 10;
+            p.AutoPaused=true;if(CanAuto(p,false,false,false))return 11;p.AutoPaused=false;
+            p.AutoUpdate=false;if(CanAuto(p,false,false,false))return 12;p.AutoUpdate=true;
             var target=Path.Combine(r,"target","release");Directory.CreateDirectory(target);File.WriteAllText(Path.Combine(target,"victory.exe"),"");
             File.WriteAllText(Path.Combine(r,"scripts","play-nvidia.ps1"),"param([string]$Exe,[string]$Dlss,[string]$Fps,[switch]$SeriesS,[switch]$FrameGen,[int]$FrameGenX,[string]$FgType,[switch]$Preload)\nif (!(Test-Path -LiteralPath $Exe) -or !$SeriesS -or !$FrameGen -or $FrameGenX -ne 2) { exit 9 }; exit 7\n");
             var frame=new System.Windows.Threading.DispatcherFrame();int result=5;
@@ -305,7 +327,8 @@ public sealed class MainWindow : Window
     private void PersistCurrent()
     {
         if(current<0)return;
-        var p=Active();p.Name=string.IsNullOrWhiteSpace(name.Text)?"Profile":name.Text.Trim();p.Repository=repo.Text.Trim();p.Game=game.Text.Trim();
+        var p=Active();p.Name=string.IsNullOrWhiteSpace(name.Text)?"Profile":name.Text.Trim();if(!string.Equals(p.Repository,repo.Text.Trim(),StringComparison.OrdinalIgnoreCase)){p.BuildPending=false;p.AutoPaused=false;p.BuiltCommit="";localCommit=remoteCommit="";lastCheck=null;}
+        p.Repository=repo.Text.Trim();p.Game=game.Text.Trim();
         p.ConsoleMode=Choice(console,"series-s");p.Dlss=Choice(dlss,"balanced");p.Fg=p.Dlss=="off"?"0":Choice(fg,"2");if(p.Dlss=="off")fg.SelectedItem="0";p.Fps=Choice(fps,"1000");
         p.RayTracing=rt.IsChecked==true;p.WaterLight=water.IsChecked==true;p.Reflection=reflection.IsChecked==true;p.Thin=thin.IsChecked==true;
         SaveStore();
@@ -321,8 +344,9 @@ public sealed class MainWindow : Window
     }
     private void LoadProfile(int index)
     {
-        current=index;var p=Active();name.Text=p.Name;repo.Text=p.Repository;game.Text=p.Game;
+        current=index;localCommit=remoteCommit="";lastCheck=null;var p=Active();name.Text=p.Name;repo.Text=p.Repository;game.Text=p.Game;
         ReadSettings(p);LoadGraphics(p);SaveStore();RefreshDashboard();
+        if(updateTimer.IsEnabled)_=Dispatcher.InvokeAsync(async()=>await AutoTick());
     }
     private static string RequireRepo(Profile p)
     {
@@ -362,6 +386,8 @@ public sealed class MainWindow : Window
     {
         var p=Active();var dir=RequireRepo(p);var script=RequireScript(p);
         if(!File.Exists(p.Game)||!string.Equals(Path.GetExtension(p.Game),".exe",StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException("Select a valid game executable.");
+        if(p.BuildPending)throw new InvalidOperationException("Updated source has not built successfully. Use Update & Build or Build only before playing.");
+        if(GameRunning(p))throw new InvalidOperationException("A VIctory/game process is already running.");
         ApplySettings(p);
         if(!File.Exists(Path.Combine(dir,"target","release","victory.exe")))await Build(dir);
         // -File does not reliably propagate a native child exit code. Explicitly relay it.
@@ -384,6 +410,7 @@ public sealed class MainWindow : Window
     {
         var psi=new ProcessStartInfo(exe){WorkingDirectory=dir,UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
         foreach(var a in args)psi.ArgumentList.Add(a);
+        if(exe=="git")psi.Environment["GIT_TERMINAL_PROMPT"]="0";
         // Keep the existing launcher-compatible output directory even if user has CARGO_TARGET_DIR set.
         if(exe=="cargo"||exe=="powershell.exe"){psi.Environment["CARGO_TARGET_DIR"]=Path.Combine(dir,"target");var cargoHome=Path.Combine(Path.GetPathRoot(dir)??dir,"Cargo");if(Directory.Exists(cargoHome)&&!psi.Environment.ContainsKey("CARGO_HOME"))psi.Environment["CARGO_HOME"]=cargoHome;}
         using var process=new Process{StartInfo=psi};
@@ -406,6 +433,9 @@ public sealed class MainWindow : Window
         await Git(dir,"fetch","--prune");
         var counts=(await Git(dir,"rev-list","--left-right","--count","HEAD...@{upstream}")).Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);
         if(counts.Length!=2||!int.TryParse(counts[0],out int a)||!int.TryParse(counts[1],out int b))throw new InvalidOperationException("Could not read upstream comparison.");
+        localCommit=await Git(dir,"rev-parse","--short","HEAD");remoteCommit=await Git(dir,"rev-parse","--short","@{upstream}");
+        lastCheck=DateTime.Now;
+        if(b>0)await Git(dir,"log","--oneline","-n","15","HEAD..@{upstream}");
         Say("Local ahead: "+a+" | upstream ahead: "+b);return(a,b);
     }
     private async Task Check()
@@ -413,17 +443,80 @@ public sealed class MainWindow : Window
         var dir=RequireRepo(Active());var c=await Fetch(dir);await Git(dir,"log","-1","--oneline");
         status.Text=c.Behind==0?(c.Ahead==0?"Up to date":"Local branch ahead: "+c.Ahead):"Update available: "+c.Behind+" commit(s).";Say(status.Text);
     }
+    // Any running VIctory/title process is a conservative reason to defer mutation.
+    private static bool GameRunning(Profile p)
+    {
+        var names=new HashSet<string>(StringComparer.OrdinalIgnoreCase){"victory","game_scarlett_master","cargo","rustc"};
+        if(!string.IsNullOrWhiteSpace(p.Game))names.Add(Path.GetFileNameWithoutExtension(p.Game));
+        foreach(var n in names)
+        {
+            var processes=Process.GetProcessesByName(n);
+            bool found=processes.Length>0;foreach(var process in processes)process.Dispose();
+            if(found)return true;
+        }
+        return false;
+    }
+    private static bool CanAuto(Profile p,bool isBusy,bool editing,bool externalRunning)=>p.AutoUpdate&&!p.AutoPaused&&!isBusy&&!editing&&!externalRunning&&!string.IsNullOrWhiteSpace(p.Repository);
+    private async Task AutoTick()
+    {
+        if(current<0||busy||loading||page=="Forks"||page=="Graphics")return;
+        var p=Active();
+        if(!CanAuto(p,busy,false,GameRunning(p))||!IsReady())return;
+        busy=true;foreach(var c in locked)c.IsEnabled=false;status.Text="Checking for updates...";
+        try{
+            var dir=RequireRepo(p);
+            // Verify the selected directory is the actual clone root, not a child of another repository.
+            var root=await Git(dir,"rev-parse","--show-toplevel");
+            if(!string.Equals(Path.GetFullPath(root),dir,StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException("Select the root of a trusted VIctory clone.");
+            var c=await Fetch(dir);
+            if(c.Ahead>0){status.Text="Auto-update skipped: local branch ahead or diverged";return;}
+            if(c.Behind==0&&!p.BuildPending){status.Text="Up to date — automatic check";return;}
+            if(GameRunning(p)){status.Text="Update available — deferred while game/build is active";return;}
+            await InstallUpdate(dir,p,c,false);
+        }
+        catch(Exception ex){
+            if(p.BuildPending){p.AutoPaused=true;SaveStore();}
+            status.Text=p.AutoPaused?"Automatic build failed — retry manually":"Auto-update unavailable — see logs";
+            Say("AUTO: "+ex.Message);
+        }
+        finally{busy=false;foreach(var c in locked)c.IsEnabled=true;RefreshDashboard();}
+    }
+    private async Task InstallUpdate(string dir,Profile p,(int Ahead,int Behind) c,bool manual)
+    {
+        if(GameRunning(p))throw new InvalidOperationException("Close VIctory and other builds before updating.");
+        var changes=await Git(dir,"status","--porcelain","--untracked-files=no");
+        if(changes.Length!=0)throw new InvalidOperationException("Tracked local changes detected. No reset performed.");
+        if(c.Ahead!=0)throw new InvalidOperationException("Local branch has commits not in upstream. Automatic update refused.");
+        if(GameRunning(p))throw new InvalidOperationException("Game/build started; update deferred.");
+        if(c.Behind>0)
+        {
+            status.Text="Updating "+c.Behind+" commit(s)...";
+            p.BuildPending=true;SaveStore();
+            await Git(dir,"merge","--ff-only","@{upstream}");
+            localCommit=await Git(dir,"rev-parse","--short","HEAD");
+        }
+        if(c.Behind>0||p.BuildPending||manual)
+        {
+            p.BuildPending=true;SaveStore();status.Text="Building updated VIctory...";
+            try{await Build(dir);p.BuiltCommit=await Git(dir,"rev-parse","HEAD");p.BuildPending=false;p.AutoPaused=false;SaveStore();}
+            catch{p.AutoPaused=true;SaveStore();throw;}
+        }
+        status.Text="Up to date — build successful";
+    }
     private async Task Update()
     {
-        var dir=RequireRepo(Active());
-        var changes=await Git(dir,"status","--porcelain","--untracked-files=no");
-        if(changes.Length!=0)throw new InvalidOperationException("Tracked local changes detected. Commit or restore them manually; no reset performed.");
-        var c=await Fetch(dir);
-        if(c.Ahead!=0)throw new InvalidOperationException("Local branch has commits not in upstream. Automatic update refused.");
-        if(c.Behind!=0)await Git(dir,"merge","--ff-only","@{upstream}");
-        await Build(dir);
+        var p=Active();var dir=RequireRepo(p);
+        if(GameRunning(p))throw new InvalidOperationException("Close VIctory and other builds before updating.");
+        var c=await Fetch(dir);await InstallUpdate(dir,p,c,true);
     }
-    private Task BuildOnly()=>Build(RequireRepo(Active()));
+    private async Task BuildOnly()
+    {
+        var p=Active();var dir=RequireRepo(p);
+        if(GameRunning(p))throw new InvalidOperationException("Close VIctory and other builds first.");
+        p.BuildPending=true;SaveStore();
+        try{await Build(dir);p.BuildPending=false;p.AutoPaused=false;SaveStore();}
+        catch{p.AutoPaused=true;SaveStore();throw;}
+    }
     private async Task Build(string dir)
     {
         if(!File.Exists(Path.Combine(dir,"Cargo.toml")))throw new InvalidOperationException("No Cargo.toml in selected folder.");
