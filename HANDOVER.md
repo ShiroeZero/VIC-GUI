@@ -1,3 +1,15 @@
+# CURRENT HANDOVER — 29 November 2026 (WIB)
+Supersedes stale earlier installation instructions. User confirmed v0.6.2 then v0.6.3 installed and migration completed. Select managed profile with repository D:\VIctory-Hybrid (not D:\VIctory-Hybrid-engine; duplicate managed profile names may exist). Preserve D:\VIctory-Hybrid\target\release\victory.exe and sibling D:\VIctory-Hybrid-data\cache and data. Preserve backup target\release\victory.exe.legacy-20261128155631856.bak. No migration/reinstall/preload needed. Do not automatically remove any extra engine folders.
+- Latest launcher functional commit a503451e33c8fb30cafec9f8ba8597a30ca42d29, release v0.6.3, Windows CI 46164701964 passed. Self-update path is in use; no claim every rollback edge case tested on hardware. Engine update independent from launcher.
+- Current engine functional commit 02a78e2a151fb968abab96a4372ad9676b761845, CI 46172230412 passed. Integrated stability did not significantly improve user's actual gameplay; next engineering package not implemented yet. Full runtime diagnosis and next work live in [engine HANDOVER.md](https://github.com/ShiroeZero/VIctory-Hybrid/blob/main/HANDOVER.md). Do not duplicate engineering work in launcher.
+- Exact GUI labels: Graphics Settings → Renderer mode (default: baseline); checkbox Thin lists (not “Thin Submission”); Reflection estimate; Water light; Ray tracing (experimental). Current settings Series S / DLSS performance / frame generation 0 / FPS cap 1000 / Thin lists OFF / Reflection estimate OFF / water OFF / RT OFF / renderer baseline. F1 Texture No Wait OFF. Fullscreen ON via upstream path. Preserve these for matched comparison.
+- v0.6.3 game log batches UI updates every 500ms (256 pending lines) with full engine log retained in %LOCALAPPDATA%\victory\logs. User upload Hybrid-FullLog.zip is latest diagnosis, not a file to publish. User wants one GUI workflow instead of repeated commands or per-setting testing. Future useful launcher work: clearly distinguish duplicate managed profiles by path; safe export diagnostic ZIP including launch settings/build identity and log with preview/consent, no personal/game data beyond needed diagnostics; do not implement instead of engine fixes unless requested.
+- Do not bump version for documentation-only changes. Read current HEAD, release and CI; maintain cross-links and actual status. No destructive git reset/clean, no cache removal, no unapproved settings overwrite, no credentials or proprietary title files in repo. Engine runtime tests must be done on user hardware.
+
+---
+
+# Historical notes (may be obsolete)
+
 # VIC-GUI — handover (28 November 2026)
 
 Read this together with [VIctory-Hybrid/HANDOVER.md](https://github.com/ShiroeZero/VIctory-Hybrid/blob/main/HANDOVER.md). This is a development snapshot, not a promise that every pending build or runtime test passed. Inspect current HEAD, Actions and Releases before making changes.
