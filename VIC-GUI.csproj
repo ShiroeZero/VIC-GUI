@@ -6,7 +6,10 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>VIC-GUI</AssemblyName>
-    <Version>0.3.0</Version>
+    <Version>0.4.0</Version>
     <StartupObject>VicGui.Program</StartupObject>
   </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="InstallHybrid.ps1" LogicalName="VicGui.InstallHybrid.ps1" />
+  </ItemGroup>
 </Project>

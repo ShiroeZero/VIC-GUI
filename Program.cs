@@ -20,6 +20,8 @@ public sealed class Profile
     public string Repository { get; set; } = "";
     public string Game { get; set; } = "";
     public string Artwork { get; set; } = "";
+    public string HybridMode { get; set; } = "baseline";
+    public string StreamlineDir { get; set; } = "";
     public bool AutoUpdate { get; set; } = true;
     public bool BuildPending { get; set; }
     public bool AutoPaused { get; set; }
@@ -63,7 +65,8 @@ public sealed class MainWindow : Window
     private Button? playButton;
     private string StatePath => Path.Combine(stateDir, "profiles.json");
     private Store store = new();
-    private readonly ComboBox profiles = new(), console = new(), dlss = new(), fg = new(), fps = new();
+    private readonly ComboBox profiles = new(), console = new(), dlss = new(), fg = new(), fps = new(), hybridMode = new();
+    private readonly StackPanel hybridOptions = new();
     private readonly TextBox name = new(), repo = new(), game = new(), log = new();
     private readonly CheckBox rt = new(){Content="Ray tracing (experimental)"}, water = new(){Content="Water light"}, reflection = new(){Content="Reflection estimate"}, thin = new(){Content="Thin lists"};
     private readonly TextBlock status = new(){Text="Ready"};
@@ -87,7 +90,7 @@ public sealed class MainWindow : Window
         var brandText=new StackPanel();
         brandText.Children.Add(new TextBlock{Text="VICTORY LAUNCHER",FontSize=21,FontWeight=FontWeights.Bold});
         brandText.Children.Add(new TextBlock{Text="VIC-GUI  /  WINDOWS",FontSize=11,Foreground=B("#98A4B8")});brand.Children.Add(brandText);
-        var version=new TextBlock{Text="V0.3.0",Foreground=B("#A5AFC1"),VerticalAlignment=VerticalAlignment.Center};
+        var version=new TextBlock{Text="V0.4.0",Foreground=B("#A5AFC1"),VerticalAlignment=VerticalAlignment.Center};
         DockPanel.SetDock(version,Dock.Right);header.Children.Add(version);header.Children.Add(brand);DockPanel.SetDock(header,Dock.Top);root.Children.Add(header);
         var footer=new DockPanel{Margin=new Thickness(0,12,0,0)};
         status.Foreground=B("#76DBAA");status.Text="Ready";status.TextWrapping=TextWrapping.Wrap;
@@ -117,7 +120,7 @@ public sealed class MainWindow : Window
         readiness.Foreground=B("#76DBAA");readiness.Margin=new Thickness(0,0,0,12);details.Children.Add(readiness);
         updateInfo.Foreground=B("#A9B3C4");updateInfo.FontSize=12;updateInfo.Margin=new Thickness(0,0,0,10);details.Children.Add(updateInfo);
         autoUpdate.Foreground=Foreground;autoUpdate.Margin=new Thickness(0,0,0,12);locked.Add(autoUpdate);details.Children.Add(autoUpdate);
-        autoUpdate.Click+=(_,_)=>Safe(()=>{var p=Active();p.AutoUpdate=autoUpdate.IsChecked==true;if(p.AutoUpdate)p.AutoPaused=false;SaveStore();RefreshDashboard();if(p.AutoUpdate)_=AutoTick();});
+        autoUpdate.Click+=(_,_)=>Safe(()=>{var p=Active();if(IsHybridPath(p.Repository)){p.AutoUpdate=false;RefreshDashboard();return;}p.AutoUpdate=autoUpdate.IsChecked==true;if(p.AutoUpdate)p.AutoPaused=false;SaveStore();RefreshDashboard();if(p.AutoUpdate)_=AutoTick();});
         playButton=MakeButton("▶  PLAY GAME",true);playButton.Height=52;playButton.FontSize=17;
         playButton.Click+=async(_,_)=>{if(!IsReady()){ShowPage("Forks");status.Text="Select the game and repository first.";return;}await Execute(()=>Play(false));};details.Children.Add(playButton);heroBody.Children.Add(details);
         var cards=new System.Windows.Controls.Primitives.UniformGrid{Columns=2,Margin=new Thickness(0,12,0,0)};
@@ -143,6 +146,8 @@ public sealed class MainWindow : Window
         Btn(setupActions,"Choose banner image",()=>{var d=new OpenFileDialog{Filter="Images (*.png;*.jpg;*.jpeg)|*.png;*.jpg;*.jpeg"};if(d.ShowDialog()==true){Active().Artwork=d.FileName;SaveStore();RefreshDashboard();}});
         Btn(setupActions,"Reset banner",()=>{Active().Artwork="";SaveStore();RefreshDashboard();});
         Btn(setupActions,"Open repository",()=>OpenDir(RequireRepo(Active())));
+        BtnAsync(setupActions,"Install VIctory-Hybrid",InstallHybrid,true);
+        Btn(setupActions,"Add existing Hybrid",()=>{var d=new OpenFolderDialog{Title="Select existing VIctory-Hybrid folder"};if(d.ShowDialog()==true){if(!IsHybridPath(d.FolderName))throw new InvalidOperationException("No HYBRID.md marker found.");AddHybrid(d.FolderName,Active().Game,Active().Repository);ShowPage("Home");}});
         BtnAsync(setupActions,"Build only",async()=>{ShowPage("Logs");await BuildOnly();});
         install.Children.Add(new TextBlock{Text="Each profile needs its own existing local clone. Only trusted forks with scripts/play-nvidia.ps1 are supported. Game files are never copied or downloaded.",TextWrapping=TextWrapping.Wrap,Foreground=B("#A9B3C4"),Margin=new Thickness(0,14,0,0)});
         pages["Forks"]=Scroll(install);
@@ -153,6 +158,10 @@ public sealed class MainWindow : Window
         Combo(graphics,"Frame generation (official DLSS)",fg,new[]{"0","2"});
         Combo(graphics,"FPS cap (1000 = uncapped)",fps,new[]{"1000","120","60","30"});
         foreach(var c in new[]{rt,water,reflection,thin}){c.Foreground=Foreground;c.Margin=new Thickness(0,8,0,8);graphics.Children.Add(c);locked.Add(c);}
+        Section(hybridOptions,"HYBRID EXPERIMENTS");
+        Combo(hybridOptions,"Renderer mode (default: baseline)",hybridMode,new[]{"baseline","lookup","cleanup","both"});
+        hybridOptions.Children.Add(new TextBlock{Text="Experimental: compare baseline and lookup first, with FG off. Cleanup may retain GPU resources longer. Modes are reapplied on each VIC-GUI launch.",TextWrapping=TextWrapping.Wrap,Foreground=B("#A9B3C4")});
+        graphics.Children.Add(hybridOptions);
         var presets=new WrapPanel();graphics.Children.Add(presets);
         Btn(presets,"Balanced",()=>Preset("quality","2"));
         Btn(presets,"Fast",()=>Preset("performance","2"));
@@ -215,7 +224,11 @@ public sealed class MainWindow : Window
         if(current<0)return;
         var p=Active();summary.Text=p.Name+"  ·  "+(p.ConsoleMode=="series-s"?"Series S":"Series X")+"  ·  DLSS "+p.Dlss.ToUpperInvariant()+"  ·  FG "+(p.Fg=="0"?"OFF":p.Fg+"X");
         bool ready=IsReady();bool compiled=ready&&File.Exists(Path.Combine(repo.Text.Trim(),"target","release","victory.exe"));
-        autoUpdate.IsChecked=p.AutoUpdate;
+        bool hybrid=IsHybridPath(p.Repository);
+        autoUpdate.IsChecked=p.AutoUpdate&&!hybrid;
+        autoUpdate.Content=hybrid?"Hybrid: automatic upstream installation disabled (review patches first)":"Automatically check, update & build every 5 minutes";
+        hybridOptions.Visibility=hybrid?Visibility.Visible:Visibility.Collapsed;
+        if(hybrid)summary.Text+="  ·  HYBRID "+p.HybridMode.ToUpperInvariant();
         string rev=localCommit.Length==0?"Commit not checked":("Local "+localCommit+"  /  Upstream "+remoteCommit);
         updateInfo.Text=rev+(lastCheck.HasValue?"  /  Checked "+lastCheck.Value.ToString("HH:mm"):"")+
             (p.AutoPaused?"  /  Auto-update paused; retry Update & Build":p.BuildPending?"  /  Build pending":p.AutoUpdate?"  /  Auto-update ON":"  /  Auto-update OFF");
@@ -249,6 +262,7 @@ public sealed class MainWindow : Window
     }
     private void LoadGraphics(Profile p)
     {
+        hybridMode.SelectedItem=p.HybridMode;
         console.SelectedItem=p.ConsoleMode;dlss.SelectedItem=p.Dlss;fg.SelectedItem=p.Fg;fps.SelectedItem=p.Fps;
         rt.IsChecked=p.RayTracing;water.IsChecked=p.WaterLight;reflection.IsChecked=p.Reflection;thin.IsChecked=p.Thin;
     }
@@ -281,6 +295,10 @@ public sealed class MainWindow : Window
             w.repo.Text=r;w.game.Text=Path.Combine(dir,"test.exe");File.WriteAllText(w.game.Text,"");
             w.PersistCurrent();w.ShowPage("Graphics");w.ShowPage("Forks");w.ShowPage("Home");
             if(!w.IsReady())return 4;
+            if(typeof(MainWindow).Assembly.GetManifestResourceStream("VicGui.InstallHybrid.ps1")==null)return 13;
+            File.WriteAllText(Path.Combine(r,"HYBRID.md"),"test");p.HybridMode="lookup";w.ApplySettings(p);
+            if(!File.ReadAllText(file).Contains("VICTORY_HYBRID_SHARED_LOOKUPS=1")||CanAuto(p,false,false,false))return 14;
+            File.Delete(Path.Combine(r,"HYBRID.md"));p.HybridMode="baseline";
             if(!CanAuto(p,false,false,false)||CanAuto(p,true,false,false)||CanAuto(p,false,true,false)||CanAuto(p,false,false,true))return 10;
             p.AutoPaused=true;if(CanAuto(p,false,false,false))return 11;p.AutoPaused=false;
             p.AutoUpdate=false;if(CanAuto(p,false,false,false))return 12;p.AutoUpdate=true;
@@ -328,7 +346,7 @@ public sealed class MainWindow : Window
     {
         if(current<0)return;
         var p=Active();p.Name=string.IsNullOrWhiteSpace(name.Text)?"Profile":name.Text.Trim();if(!string.Equals(p.Repository,repo.Text.Trim(),StringComparison.OrdinalIgnoreCase)){p.BuildPending=false;p.AutoPaused=false;p.BuiltCommit="";localCommit=remoteCommit="";lastCheck=null;}
-        p.Repository=repo.Text.Trim();p.Game=game.Text.Trim();
+        p.Repository=repo.Text.Trim();p.Game=game.Text.Trim();p.HybridMode=Choice(hybridMode,"baseline");if(IsHybridPath(p.Repository))p.AutoUpdate=false;
         p.ConsoleMode=Choice(console,"series-s");p.Dlss=Choice(dlss,"balanced");p.Fg=p.Dlss=="off"?"0":Choice(fg,"2");if(p.Dlss=="off")fg.SelectedItem="0";p.Fps=Choice(fps,"1000");
         p.RayTracing=rt.IsChecked==true;p.WaterLight=water.IsChecked==true;p.Reflection=reflection.IsChecked==true;p.Thin=thin.IsChecked==true;
         SaveStore();
@@ -347,6 +365,40 @@ public sealed class MainWindow : Window
         current=index;localCommit=remoteCommit="";lastCheck=null;var p=Active();name.Text=p.Name;repo.Text=p.Repository;game.Text=p.Game;
         ReadSettings(p);LoadGraphics(p);SaveStore();RefreshDashboard();
         if(updateTimer.IsEnabled)_=Dispatcher.InvokeAsync(async()=>await AutoTick());
+    }
+    private static bool IsHybridPath(string path)=>!string.IsNullOrWhiteSpace(path)&&File.Exists(Path.Combine(path,"HYBRID.md"));
+    private void AddHybrid(string dir,string gamePath,string sourceRepo)
+    {
+        var existing=store.Profiles.FindIndex(p=>string.Equals(p.Repository,dir,StringComparison.OrdinalIgnoreCase));
+        if(existing>=0){RefreshProfiles(existing);return;}
+        var sdk=Path.Combine(sourceRepo,"nvidia-sdk","Streamline","bin","x64");
+        if(!File.Exists(Path.Combine(sdk,"sl.interposer.dll")))
+        {
+            var detected=Detect();sdk=Path.Combine(detected.Repository,"nvidia-sdk","Streamline","bin","x64");
+        }
+        if(!File.Exists(Path.Combine(sdk,"sl.interposer.dll")))sdk="";
+        var p=new Profile{Name="VIctory-Hybrid (experimental)",Repository=dir,Game=gamePath,AutoUpdate=false,Fg="0",Dlss="quality",StreamlineDir=sdk,HybridMode="baseline"};
+        store.Profiles.Add(p);RefreshProfiles(store.Profiles.Count-1);
+    }
+    private async Task InstallHybrid()
+    {
+        var source=Active();
+        if(GameRunning(source))throw new InvalidOperationException("Close game and builds first.");
+        var folder=new OpenFolderDialog{Title="Choose parent folder for VIctory-Hybrid"};
+        if(folder.ShowDialog()!=true)return;
+        var dest=Path.Combine(folder.FolderName,"VIctory-Hybrid");
+        if(Directory.Exists(dest)||File.Exists(dest))throw new InvalidOperationException("Destination already exists. Use Add existing Hybrid, or choose another parent.");
+        if(MessageBox.Show("Clone the pinned public NVIDIA source, apply two experimental Project-507 ports and compile? No game files will be copied.","Install Hybrid",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
+        var gamePath=source.Game;var sourceRepo=source.Repository;
+        ShowPage("Logs");status.Text="Installing Hybrid...";
+        var tmp=Path.Combine(Path.GetTempPath(),"vicgui-hybrid-"+Guid.NewGuid().ToString("N")+".ps1");
+        try{
+            using(var resource=typeof(MainWindow).Assembly.GetManifestResourceStream("VicGui.InstallHybrid.ps1")??throw new InvalidOperationException("Embedded installer missing."))
+            using(var output=File.Create(tmp))resource.CopyTo(output);
+            await Must("powershell.exe",new[]{"-NoProfile","-ExecutionPolicy","Bypass","-File",tmp,"-Destination",dest},folder.FolderName);
+            if(!IsHybridPath(dest)||!File.Exists(Path.Combine(dest,"target","release","victory.exe")))throw new InvalidOperationException("Installer did not produce a verified build.");
+            AddHybrid(dest,gamePath,sourceRepo);status.Text="Hybrid installed — baseline mode";ShowPage("Home");
+        }finally{try{File.Delete(tmp);}catch{}}
     }
     private static string RequireRepo(Profile p)
     {
@@ -369,6 +421,11 @@ public sealed class MainWindow : Window
             ["VICTORY_AMBIENT_SPECULAR"]=p.Reflection?"1":"",["VICTORY_THIN"]=p.Thin?"1":"",
             ["VICTORY_JOIN_PARTS"]=p.Thin?"8":""
         };
+        if(IsHybridPath(p.Repository))
+        {
+            values["VICTORY_HYBRID_SHARED_LOOKUPS"]=p.HybridMode is "lookup" or "both"?"1":"0";
+            values["VICTORY_HYBRID_BURY_ASIDE"]=p.HybridMode is "cleanup" or "both"?"1":"0";
+        }
         var lines=File.Exists(path)?File.ReadAllLines(path).ToList():new List<string>();
         lines.RemoveAll(line=>{var m=Regex.Match(line,@"^\s*(VICTORY_[A-Z0-9_]+)\s*=");return m.Success&&values.ContainsKey(m.Groups[1].Value);});
         lines.AddRange(values.Select(kv=>kv.Key+"="+kv.Value));
@@ -411,6 +468,15 @@ public sealed class MainWindow : Window
         var psi=new ProcessStartInfo(exe){WorkingDirectory=dir,UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
         foreach(var a in args)psi.ArgumentList.Add(a);
         if(exe=="git")psi.Environment["GIT_TERMINAL_PROMPT"]="0";
+        if(exe=="powershell.exe"&&current>=0&&IsHybridPath(dir))
+        {
+            var data=Path.GetFullPath(dir)+"-data";
+            psi.Environment["VICTORY_CACHE_DIR"]=Path.Combine(data,"cache");
+            psi.Environment["VICTORY_DATA_DIR"]=Path.Combine(data,"data");
+            var sdk=Active().StreamlineDir;
+            if(File.Exists(Path.Combine(sdk,"sl.interposer.dll")))psi.Environment["VICTORY_STREAMLINE_DIR"]=sdk;
+            else psi.Environment.Remove("VICTORY_STREAMLINE_DIR");
+        }
         // Keep the existing launcher-compatible output directory even if user has CARGO_TARGET_DIR set.
         if(exe=="cargo"||exe=="powershell.exe"){psi.Environment["CARGO_TARGET_DIR"]=Path.Combine(dir,"target");var cargoHome=Path.Combine(Path.GetPathRoot(dir)??dir,"Cargo");if(Directory.Exists(cargoHome)&&!psi.Environment.ContainsKey("CARGO_HOME"))psi.Environment["CARGO_HOME"]=cargoHome;}
         using var process=new Process{StartInfo=psi};
@@ -430,12 +496,13 @@ public sealed class MainWindow : Window
     private Task<string> Git(string dir,params string[] args)=>Must("git",args,dir);
     private async Task<(int Ahead,int Behind)> Fetch(string dir)
     {
-        await Git(dir,"fetch","--prune");
-        var counts=(await Git(dir,"rev-list","--left-right","--count","HEAD...@{upstream}")).Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);
+        bool hybrid=IsHybridPath(dir);string remoteRef=hybrid?"upstream/main":"@{upstream}";
+        if(hybrid)await Git(dir,"fetch","--prune","upstream");else await Git(dir,"fetch","--prune");
+        var counts=(await Git(dir,"rev-list","--left-right","--count","HEAD..."+remoteRef)).Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);
         if(counts.Length!=2||!int.TryParse(counts[0],out int a)||!int.TryParse(counts[1],out int b))throw new InvalidOperationException("Could not read upstream comparison.");
-        localCommit=await Git(dir,"rev-parse","--short","HEAD");remoteCommit=await Git(dir,"rev-parse","--short","@{upstream}");
+        localCommit=await Git(dir,"rev-parse","--short","HEAD");remoteCommit=await Git(dir,"rev-parse","--short",remoteRef);
         lastCheck=DateTime.Now;
-        if(b>0)await Git(dir,"log","--oneline","-n","15","HEAD..@{upstream}");
+        if(b>0)await Git(dir,"log","--oneline","-n","15","HEAD.."+remoteRef);
         Say("Local ahead: "+a+" | upstream ahead: "+b);return(a,b);
     }
     private async Task Check()
@@ -456,7 +523,7 @@ public sealed class MainWindow : Window
         }
         return false;
     }
-    private static bool CanAuto(Profile p,bool isBusy,bool editing,bool externalRunning)=>p.AutoUpdate&&!p.AutoPaused&&!isBusy&&!editing&&!externalRunning&&!string.IsNullOrWhiteSpace(p.Repository);
+    private static bool CanAuto(Profile p,bool isBusy,bool editing,bool externalRunning)=>!IsHybridPath(p.Repository)&&p.AutoUpdate&&!p.AutoPaused&&!isBusy&&!editing&&!externalRunning&&!string.IsNullOrWhiteSpace(p.Repository);
     private async Task AutoTick()
     {
         if(current<0||busy||loading||page=="Forks"||page=="Graphics")return;
@@ -506,6 +573,7 @@ public sealed class MainWindow : Window
     private async Task Update()
     {
         var p=Active();var dir=RequireRepo(p);
+        if(IsHybridPath(dir))throw new InvalidOperationException("Hybrid is pinned to a reviewed baseline. Use Build only; upstream merges require a reviewed port.");
         if(GameRunning(p))throw new InvalidOperationException("Close VIctory and other builds before updating.");
         var c=await Fetch(dir);await InstallUpdate(dir,p,c,true);
     }

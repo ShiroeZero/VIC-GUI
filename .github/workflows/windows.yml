@@ -24,3 +24,17 @@ jobs:
           name: VIC-GUI-win-x64
           path: publish/
           if-no-files-found: error
+
+  hybrid-source:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apply pinned Hybrid patches
+        shell: powershell
+        run: .\InstallHybrid.ps1 -Destination "$env:RUNNER_TEMP\VIctory-Hybrid" -SkipBuild
+      - name: Check Hybrid Rust source
+        shell: pwsh
+        run: |
+          Set-Location "$env:RUNNER_TEMP\VIctory-Hybrid"
+          cargo check --release --locked -p victory
+          if ($LASTEXITCODE -ne 0) { throw 'Hybrid source check failed' }
