@@ -151,7 +151,8 @@ public sealed class MainWindow : Window
         Btn(setupActions,"Choose banner image",()=>{var d=new OpenFileDialog{Filter="Images (*.png;*.jpg;*.jpeg)|*.png;*.jpg;*.jpeg"};if(d.ShowDialog()==true){Active().Artwork=d.FileName;SaveStore();RefreshDashboard();}});
         Btn(setupActions,"Reset banner",()=>{Active().Artwork="";SaveStore();RefreshDashboard();});
         Btn(setupActions,"Open repository",()=>OpenDir(RequireRepo(Active())));
-        BtnAsync(setupActions,"Install managed Hybrid",InstallHybrid,true);
+        BtnAsync(setupActions,"Migrate existing Hybrid (keep cache)",MigrateHybrid,true);
+        BtnAsync(setupActions,"Install managed Hybrid",InstallHybrid);
         Btn(setupActions,"Add existing Hybrid",()=>{var d=new OpenFolderDialog{Title="Select existing VIctory-Hybrid folder"};if(d.ShowDialog()==true){if(!IsHybridPath(d.FolderName))throw new InvalidOperationException("No HYBRID.md marker found.");AddHybrid(d.FolderName,Active().Game,Active().Repository);ShowPage("Home");}});
         BtnAsync(setupActions,"Build only",async()=>{ShowPage("Logs");await BuildOnly();});
         install.Children.Add(new TextBlock{Text="Each profile needs its own existing local clone. Only trusted forks with scripts/play-nvidia.ps1 are supported. Game files are never copied or downloaded.",TextWrapping=TextWrapping.Wrap,Foreground=B("#A9B3C4"),Margin=new Thickness(0,14,0,0)});
@@ -324,6 +325,7 @@ public sealed class MainWindow : Window
         try{
             Directory.CreateDirectory(dir);
             if(!LauncherUpdater.SelfTest())return 17;
+            if(!LegacyStatusAllowed(" M crates/victory-gpu/src/host.rs\r\n M crates/victory-gpu/src/shadow.rs\r\n?? HYBRID.md\r\n")||LegacyStatusAllowed(" M Cargo.toml\n?? HYBRID.md\n")||LegacyStatusAllowed("?? HYBRID.md\n?? other-file\n"))return 18;
             var w=new MainWindow(Path.Combine(dir,"state"));
             var r=Path.Combine(dir,"repo");Directory.CreateDirectory(Path.Combine(r,"scripts"));File.WriteAllText(Path.Combine(r,"scripts","play-nvidia.ps1"),"");
             var p=w.Active();p.Repository=r;p.Dlss="balanced";p.Fg="2";
@@ -426,6 +428,95 @@ public sealed class MainWindow : Window
         if(!File.Exists(Path.Combine(sdk,"sl.interposer.dll")))sdk="";
         var p=new Profile{Name=IsManagedHybrid(dir)?"VIctory-Hybrid (managed)":"VIctory-Hybrid (legacy)",Repository=dir,Game=gamePath,AutoUpdate=IsManagedHybrid(dir),Fg="0",Dlss="balanced",StreamlineDir=sdk,HybridMode="baseline"};
         store.Profiles.Add(p);RefreshProfiles(store.Profiles.Count-1);
+    }
+    private const string LegacyBase="f4608f0c5d139e0da4f9a47ecfd4be833d264a39";
+    private const string ImportedBase="6b1614302b368b187c1c725fb188a7d299f9000d";
+    private static readonly string[] LegacyPatchFiles={"crates/victory-gpu/src/host.rs","crates/victory-gpu/src/shadow.rs","HYBRID.md"};
+    // A strict allowlist: do not auto-migrate locally customized source trees.
+    private static bool LegacyStatusAllowed(string status)
+    {
+        var lines=status.Split(new[]{'\r','\n'},StringSplitOptions.RemoveEmptyEntries);
+        return lines.All(line=>line.Length>3&&(line.StartsWith(" M ")||line.StartsWith("M  ")||line.StartsWith("MM ")||line.StartsWith("?? "))&&LegacyPatchFiles.Contains(line[3..],StringComparer.Ordinal))
+            &&lines.Any(line=>line=="?? HYBRID.md");
+    }
+    private async Task MigrateHybrid()
+    {
+        var p=Active();
+        var dir=Path.TrimEndingDirectorySeparator(RequireRepo(p));
+        if(!IsLegacyHybrid(dir))throw new InvalidOperationException("Select the existing legacy Hybrid profile first. Managed clones do not need migration.");
+        if(GameRunning(p))throw new InvalidOperationException("Close the game and builds first.");
+        if(!Directory.Exists(Path.Combine(dir,".git"))||!File.Exists(Path.Combine(dir,"target","release","victory.exe")))
+            throw new InvalidOperationException("Expected a legacy Git clone with a built executable.");
+        var root=Path.TrimEndingDirectorySeparator(Path.GetFullPath(await Git(dir,"rev-parse","--show-toplevel")));
+        if(!string.Equals(root,dir,StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException("Select the actual legacy repository root.");
+        if(await Git(dir,"rev-parse","HEAD")!=LegacyBase)throw new InvalidOperationException("Unexpected legacy base commit; no source changes made.");
+        var oldBranch=await Git(dir,"branch","--show-current");
+        if(oldBranch!="main")throw new InvalidOperationException("Expected legacy main branch; no source changes made.");
+        var upstream=(await Git(dir,"remote","get-url","upstream")).TrimEnd('/');
+        if(!upstream.Equals("https://github.com/trustno1-coder/VIctory-NVIDIA.git",StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Unexpected legacy upstream; migration refused.");
+        // Git output is trimmed by Must(), so preserve porcelain's leading status space.
+        var changed=await Run("git",new[]{"status","--porcelain=v1","--untracked-files=normal"},dir);
+        if(changed.Code!=0||!LegacyStatusAllowed(changed.Output))
+            throw new InvalidOperationException("Unexpected local files or changes. Migration refused without modifying the source. See activity log.");
+        if(MessageBox.Show("Migrate the existing Hybrid in place? The executable path, shader cache, data, SDK and settings stay in the same location. The original source patch and executable are backed up. No preload is started.","Keep existing cache",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
+        ShowPage("Logs");status.Text="Checking managed engine...";
+        var remotes=(await Git(dir,"remote")).Split(new[]{'\r','\n'},StringSplitOptions.RemoveEmptyEntries);
+        if(remotes.Contains("origin")){
+            if(!string.Equals(await Git(dir,"remote","get-url","origin"),EngineRemote,StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("An unrelated origin exists; migration refused.");
+        }else await Git(dir,"remote","add","origin",EngineRemote);
+        await Git(dir,"fetch","--no-tags","origin","main:refs/remotes/origin/main");
+        await Git(dir,"merge-base","--is-ancestor",ImportedBase,"origin/main");
+        // The original installer patch must match the imported source byte-for-byte
+        // (Git normalizes configured line endings). Unknown edits stay untouched.
+        foreach(var path in LegacyPatchFiles){
+            var actual=await Git(dir,"hash-object","--",path);
+            var expected=await Git(dir,"rev-parse",ImportedBase+":"+path);
+            if(actual!=expected)throw new InvalidOperationException("Legacy file differs from the reviewed installer: "+path+". No source changes made.");
+        }
+        if(GameRunning(p))throw new InvalidOperationException("Game/build started; migration cancelled.");
+        var token=DateTime.UtcNow.ToString("yyyyMMddHHmmssfff");
+        var branch="vicgui-managed-"+token;
+        var backupBranch="vicgui-legacy-"+token;
+        var exe=Path.Combine(dir,"target","release","victory.exe");
+        var exeBackup=exe+".legacy-"+token+".bak";
+        File.Copy(exe,exeBackup,false);
+        await Git(dir,"branch",backupBranch,oldBranch);
+        var before=await Run("git",new[]{"rev-parse","--verify","refs/stash"},dir);
+        string stash="";
+        bool switched=false;
+        var oldName=p.Name;var oldMode=p.HybridMode;var oldAuto=p.AutoUpdate;var oldPending=p.BuildPending;var oldPaused=p.AutoPaused;var oldBuilt=p.BuiltCommit;
+        p.BuildPending=true;p.AutoPaused=true;SaveStore();
+        try{
+            await Git(dir,new[]{"stash","push","--include-untracked","-m","VIC-GUI legacy migration "+token,"--"}.Concat(LegacyPatchFiles).ToArray());
+            stash=await Git(dir,"rev-parse","refs/stash");
+            if(before.Code==0&&stash==before.Output.Trim())throw new InvalidOperationException("Legacy patch backup was not created.");
+            Say("Legacy source backup: "+backupBranch+" + stash "+stash+"; EXE: "+exeBackup);
+            var clean=await Git(dir,"status","--porcelain","--untracked-files=no");
+            if(clean.Length!=0)throw new InvalidOperationException("Tracked changes remain; migration cancelled.");
+            await Git(dir,"switch","--no-overwrite-ignore","-c",branch,"--track","origin/main");
+            switched=true;
+            if(!IsManagedHybrid(dir))throw new InvalidOperationException("Managed source marker missing.");
+            status.Text="Building managed Hybrid in the existing folder...";
+            await Build(dir);
+            p.BuiltCommit=await Git(dir,"rev-parse","HEAD");p.Name="VIctory-Hybrid (managed)";p.HybridMode="baseline";
+            p.AutoUpdate=true;p.AutoPaused=false;p.BuildPending=false;RefreshProfiles(current);
+            status.Text="Migration successful — original cache and paths retained";Say(status.Text);ShowPage("Home");
+        }catch(Exception migrationError){
+            try{
+                if(switched)await Git(dir,"switch","--no-overwrite-ignore",oldBranch);
+                if(stash.Length>0&&(before.Code!=0||stash!=before.Output.Trim()))await Git(dir,"stash","apply","--index",stash);
+                File.Copy(exeBackup,exe,true);
+                p.Name=oldName;p.HybridMode=oldMode;p.AutoUpdate=oldAuto;p.BuildPending=oldPending;p.AutoPaused=oldPaused;p.BuiltCommit=oldBuilt;
+                RefreshProfiles(current);
+                Say("Legacy source and executable restored. Backup retained.");
+            }catch(Exception rollbackError){
+                p.BuildPending=true;p.AutoPaused=true;SaveStore();
+                Say("Migration rollback needs attention. Backups preserved: "+backupBranch+" / "+stash+" / "+exeBackup+" : "+rollbackError.Message);
+            }
+            throw new InvalidOperationException("Migration failed. See activity log for recovery status.",migrationError);
+        }
     }
     private async Task InstallHybrid()
     {
@@ -643,7 +734,7 @@ public sealed class MainWindow : Window
     private async Task Update()
     {
         var p=Active();var dir=RequireRepo(p);
-        if(IsLegacyHybrid(dir))throw new InvalidOperationException("Legacy Hybrid is pinned to its old baseline. Install managed Hybrid to receive engine updates.");
+        if(IsLegacyHybrid(dir))throw new InvalidOperationException("Legacy Hybrid: use Manage Forks → Migrate existing Hybrid (keep cache).");
         if(GameRunning(p))throw new InvalidOperationException("Close VIctory and other builds before updating.");
         var c=await Fetch(dir);await InstallUpdate(dir,p,c,true);
     }
