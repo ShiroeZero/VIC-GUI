@@ -14,6 +14,14 @@ jobs:
         with:
           dotnet-version: '10.0.x'
       - run: dotnet publish VIC-GUI.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o publish
+      - name: Verify standalone executable and smoke test
+        shell: pwsh
+        run: |
+          $testDir = Join-Path $env:RUNNER_TEMP 'vicgui-standalone'
+          New-Item -ItemType Directory -Force $testDir | Out-Null
+          Copy-Item .\publish\VIC-GUI.exe $testDir
+          $p = Start-Process -FilePath (Join-Path $testDir 'VIC-GUI.exe') -ArgumentList '--self-test' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Standalone self-test failed: $($p.ExitCode)" }
       - name: Smoke test launcher and settings
         shell: pwsh
         run: |
@@ -38,3 +46,37 @@ jobs:
           Set-Location "$env:RUNNER_TEMP\VIctory-Hybrid"
           cargo check --release --locked -p victory
           if ($LASTEXITCODE -ne 0) { throw 'Hybrid source check failed' }
+
+  release:
+    if: github.ref == 'refs/heads/main'
+    needs: [build, hybrid-source]
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: vicgui-publish-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: VIC-GUI-win-x64
+          path: release
+      - name: Publish validated launcher and SHA-256
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [xml]$project = Get-Content -Raw VIC-GUI.csproj
+          $version = [string]$project.Project.PropertyGroup.Version
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid release version' }
+          $tag = 'v' + $version
+          gh release view $tag --repo $env:GITHUB_REPOSITORY *> $null
+          if ($LASTEXITCODE -eq 0) { Write-Host "Release $tag already exists; not overwriting assets"; exit 0 }
+          $exe = 'release/VIC-GUI.exe'
+          if (!(Test-Path $exe)) { throw 'Missing validated executable' }
+          (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant() | Set-Content 'release/VIC-GUI.exe.sha256' -Encoding ascii
+          gh release create $tag $exe 'release/VIC-GUI.exe.sha256' --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --draft --title "VIC-GUI $tag" --notes "Validated standalone Windows launcher. Includes automatic release checks and verified in-place updates."
+          if ($LASTEXITCODE -ne 0) { throw 'Release creation failed' }
+          gh release edit $tag --repo $env:GITHUB_REPOSITORY --draft=false
+          if ($LASTEXITCODE -ne 0) { throw 'Release publication failed' }

@@ -6,10 +6,13 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>VIC-GUI</AssemblyName>
-    <Version>0.5.0</Version>
+    <Version>0.6.0</Version>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <DebugType>none</DebugType>
     <StartupObject>VicGui.Program</StartupObject>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="ApplyLauncherUpdate.ps1" LogicalName="VicGui.ApplyLauncherUpdate.ps1" />
     <EmbeddedResource Include="InstallHybrid.ps1" LogicalName="VicGui.InstallHybrid.ps1" />
   </ItemGroup>
 </Project>

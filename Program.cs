@@ -47,7 +47,10 @@ public static class Program
     {
         var app=new Application();
         if(args.Contains("--self-test")) return MainWindow.SelfTest();
-        return app.Run(new MainWindow());
+        var window=new MainWindow();
+        if(args.Length==2&&args[0]=="--update-ready"&&Guid.TryParseExact(args[1],"N",out _))
+            window.Loaded+=(_,_)=>LauncherUpdater.MarkReady(args[1]);
+        return app.Run(window);
     }
 }
 public sealed class MainWindow : Window
@@ -71,7 +74,8 @@ public sealed class MainWindow : Window
     private readonly CheckBox rt = new(){Content="Ray tracing (experimental)"}, water = new(){Content="Water light"}, reflection = new(){Content="Reflection estimate"}, thin = new(){Content="Thin lists"};
     private readonly TextBlock status = new(){Text="Ready"};
     private readonly List<Control> locked = new();
-    private bool busy, loading;
+    private bool busy, loading, launcherChecking, closingForUpdate;
+    private string dismissedLauncherVersion="";
     private int current = -1;
     private static SolidColorBrush B(string color) => (SolidColorBrush)new BrushConverter().ConvertFromString(color)!;
     public MainWindow(string? testStateDir=null)
@@ -82,7 +86,7 @@ public sealed class MainWindow : Window
         WindowStartupLocation=WindowStartupLocation.CenterScreen;
         Background=B("#111318");Foreground=B("#F0F2F5");
         FontFamily=new FontFamily("Segoe UI");FontSize=14;
-        Closing+=(_,e)=>{if(busy){e.Cancel=true;MessageBox.Show("An operation is still running. Close the game or let the operation finish.");}else {updateTimer.Stop();Safe(PersistCurrent);}};
+        Closing+=(_,e)=>{if(busy&&!closingForUpdate){e.Cancel=true;MessageBox.Show("An operation is still running. Close the game or let the operation finish.");}else {updateTimer.Stop();Safe(PersistCurrent);}};
         var root=new DockPanel{Margin=new Thickness(26)};Content=root;
         var header=new DockPanel{Margin=new Thickness(0,0,0,18)};
         var brand=new StackPanel{Orientation=Orientation.Horizontal};
@@ -90,7 +94,7 @@ public sealed class MainWindow : Window
         var brandText=new StackPanel();
         brandText.Children.Add(new TextBlock{Text="VICTORY LAUNCHER",FontSize=21,FontWeight=FontWeights.Bold});
         brandText.Children.Add(new TextBlock{Text="VIC-GUI  /  WINDOWS",FontSize=11,Foreground=B("#98A4B8")});brand.Children.Add(brandText);
-        var version=new TextBlock{Text="V0.5.0",Foreground=B("#A5AFC1"),VerticalAlignment=VerticalAlignment.Center};
+        var version=new TextBlock{Text="V"+LauncherUpdater.CurrentVersion.ToString(3),Foreground=B("#A5AFC1"),VerticalAlignment=VerticalAlignment.Center};
         DockPanel.SetDock(version,Dock.Right);header.Children.Add(version);header.Children.Add(brand);DockPanel.SetDock(header,Dock.Top);root.Children.Add(header);
         var footer=new DockPanel{Margin=new Thickness(0,12,0,0)};
         status.Foreground=B("#76DBAA");status.Text="Ready";status.TextWrapping=TextWrapping.Wrap;
@@ -100,6 +104,7 @@ public sealed class MainWindow : Window
         var nav=new StackPanel{Orientation=Orientation.Horizontal,Margin=new Thickness(0,0,0,10)};
         var home=MakeButton("←  Home",false);locked.Remove(home);home.Click+=(_,_)=>ShowPage("Home");nav.Children.Add(home);
         var activity=MakeButton("Activity log",false);locked.Remove(activity);activity.Click+=(_,_)=>ShowPage("Logs");nav.Children.Add(activity);
+        var launcherUpdate=MakeButton("Update VIC-GUI",false);launcherUpdate.Click+=async(_,_)=>await CheckLauncherUpdate(true);nav.Children.Add(launcherUpdate);
         DockPanel.SetDock(nav,Dock.Top);root.Children.Add(nav);root.Children.Add(pageHost);
         // Home dashboard: prominent play banner and six real action cards.
         var dashboard=new StackPanel();
@@ -183,8 +188,40 @@ public sealed class MainWindow : Window
         RefreshProfiles(Math.Clamp(store.Selected,0,store.Profiles.Count-1));ShowPage("Home");
         if(testStateDir==null)
         {
-            updateTimer.Tick+=async(_,_)=>await AutoTick();
-            Loaded+=async(_,_)=>{updateTimer.Start();_ = LoadHardware();await AutoTick();};
+            updateTimer.Tick+=async(_,_)=>{await CheckLauncherUpdate(false);if(!closingForUpdate)await AutoTick();};
+            Loaded+=async(_,_)=>{updateTimer.Start();_ = LoadHardware();await CheckLauncherUpdate(false);if(!closingForUpdate)await AutoTick();};
+        }
+    }
+    private async Task CheckLauncherUpdate(bool manual)
+    {
+        if(launcherChecking||busy||closingForUpdate||current<0)return;
+        if(!manual&&(page=="Forks"||page=="Graphics"||GameRunning(Active())))return;
+        launcherChecking=true;
+        bool ownBusy=false;
+        try{
+            if(manual)status.Text="Checking VIC-GUI release...";
+            var release=await LauncherUpdater.CheckAsync();
+            if(closingForUpdate||busy)return;
+            if(release==null){if(manual){status.Text="VIC-GUI is up to date";Say(status.Text);}return;}
+            if(!manual&&(page=="Forks"||page=="Graphics"||dismissedLauncherVersion==release.Tag))return;
+            if(GameRunning(Active())){if(manual)Say("Close the game and builds before updating VIC-GUI.");return;}
+            ownBusy=true;busy=true;foreach(var c in locked)c.IsEnabled=false;
+            if(MessageBox.Show("VIC-GUI "+release.Tag+" is available. Download, verify, replace this EXE and restart? Your profiles, game and engine files stay untouched.","VIC-GUI update",MessageBoxButton.YesNo,MessageBoxImage.Information)!=MessageBoxResult.Yes){
+                dismissedLauncherVersion=release.Tag;status.Text="Launcher update deferred";return;
+            }
+            PersistCurrent();status.Text="Downloading launcher update...";
+            Say("Downloading verified launcher release "+release.Tag);
+            var staged=await LauncherUpdater.DownloadAsync(release,progress=>status.Text="Downloading VIC-GUI "+progress+"%");
+            if(GameRunning(Active())){LauncherUpdater.Discard(staged);throw new InvalidOperationException("A game/build started. Update cancelled.");}
+            try{LauncherUpdater.StartHelper(staged);}
+            catch{LauncherUpdater.Discard(staged);throw;}
+            closingForUpdate=true;updateTimer.Stop();Close();
+        }catch(Exception ex){
+            Say("Launcher update: "+ex.Message);
+            if(manual)Error(ex);else status.Text="Launcher update unavailable — see log";
+        }finally{
+            launcherChecking=false;
+            if(ownBusy&&!closingForUpdate){busy=false;foreach(var c in locked)c.IsEnabled=true;RefreshDashboard();}
         }
     }
     private async Task LoadHardware()
@@ -286,6 +323,7 @@ public sealed class MainWindow : Window
         string dir=Path.Combine(Path.GetTempPath(),"vic-gui-test-"+Guid.NewGuid().ToString("N"));
         try{
             Directory.CreateDirectory(dir);
+            if(!LauncherUpdater.SelfTest())return 17;
             var w=new MainWindow(Path.Combine(dir,"state"));
             var r=Path.Combine(dir,"repo");Directory.CreateDirectory(Path.Combine(r,"scripts"));File.WriteAllText(Path.Combine(r,"scripts","play-nvidia.ps1"),"");
             var p=w.Active();p.Repository=r;p.Dlss="balanced";p.Fg="2";
