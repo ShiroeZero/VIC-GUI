@@ -633,12 +633,45 @@ public sealed class MainWindow : Window
         if(exe=="cargo"||exe=="powershell.exe"){psi.Environment["CARGO_TARGET_DIR"]=Path.Combine(dir,"target");var cargoHome=Path.Combine(Path.GetPathRoot(dir)??dir,"Cargo");if(Directory.Exists(cargoHome)&&!psi.Environment.ContainsKey("CARGO_HOME"))psi.Environment["CARGO_HOME"]=cargoHome;}
         using var process=new Process{StartInfo=psi};
         var capture=new StringBuilder();var gate=new object();
-        void Line(string? s){if(s==null)return;lock(gate){if(capture.Length<500000)capture.AppendLine(s);}Dispatcher.BeginInvoke(new Action(()=>Say(s)));}
+        // Game output can be thousands of lines per second. Keep the pipe drained,
+        // but don't queue one WPF layout/scroll operation for every engine message.
+        // The engine's own on-disk log remains complete.
+        bool batch=exe=="powershell.exe";
+        var pending=new Queue<string>();int dropped=0;
+        var pump=new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Background){Interval=TimeSpan.FromMilliseconds(500)};
+        void Flush(){
+            string chunk;int skipped;
+            lock(gate){
+                if(pending.Count==0&&dropped==0)return;
+                chunk=string.Join(Environment.NewLine,pending)+Environment.NewLine;
+                pending.Clear();skipped=dropped;dropped=0;
+            }
+            if(skipped>0)chunk="[Live display skipped "+skipped+" lines; see complete engine log]"+Environment.NewLine+chunk;
+            if(log.Text.Length>250000)log.Text=log.Text.Substring(log.Text.Length-150000);
+            log.AppendText(chunk);log.ScrollToEnd();
+        }
+        pump.Tick+=(_,_)=>Flush();
+        void Line(string? line){
+            if(line==null)return;
+            lock(gate){
+                if(capture.Length<500000)capture.AppendLine(line);
+                if(batch){
+                    if(pending.Count==256){pending.Dequeue();dropped++;}
+                    pending.Enqueue("["+DateTime.Now.ToString("HH:mm:ss")+"] "+line);
+                }
+            }
+            if(!batch)Dispatcher.BeginInvoke(new Action(()=>Say(line)));
+        }
         process.OutputDataReceived+=(_,e)=>Line(e.Data);process.ErrorDataReceived+=(_,e)=>Line(e.Data);
         Say("> "+exe+(exe=="powershell.exe"?" [game launcher]":" "+string.Join(" ",args)));
         if(!process.Start())throw new InvalidOperationException("Could not start "+exe);
-        process.BeginOutputReadLine();process.BeginErrorReadLine();await process.WaitForExitAsync();process.WaitForExit();
-        lock(gate)return(process.ExitCode,capture.ToString());
+        if(batch)pump.Start();
+        try{
+            process.BeginOutputReadLine();process.BeginErrorReadLine();await process.WaitForExitAsync();process.WaitForExit();
+            lock(gate)return(process.ExitCode,capture.ToString());
+        }finally{
+            pump.Stop();if(batch)Flush();
+        }
     }
     private async Task<string> Must(string exe,IEnumerable<string> args,string dir)
     {

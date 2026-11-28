@@ -40,3 +40,6 @@ Install this standalone EXE once from the official GitHub Releases page. On star
 
 ## v0.6.1 — preserve existing Hybrid cache
 Select the legacy Hybrid profile, then Manage Forks → Migrate existing Hybrid (keep cache). This keeps the same executable and cache paths, verifies the expected legacy source, backs up the original patch and EXE, switches to the independent repository and builds. Unexpected local files or source modifications are refused instead of being deleted. Fresh installation is still available. No preload is forced. The engine decides whether existing cache entries are compatible.
+
+## v0.6.3 — lightweight game log display
+Game output is now drained continuously but displayed in bounded batches twice per second (up to 256 pending lines); excess display lines are explicitly counted. Full game logs continue to be written by the engine. Git and cargo command capture unchanged. This removes per-line WPF dispatch/layout/scroll work as a possible confounder; no measured FPS improvement yet. Engine baseline restoration commit b794566eb8bb5d6c9ec0140f1e3cad5020a4f039; migration confirmed on user's laptop, keep existing repo/cache paths. Compare same scene, baseline, FG off. Fullscreen and custom F3 behavior temporarily reverted to original upstream controls for isolation.
