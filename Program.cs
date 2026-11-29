@@ -69,7 +69,7 @@ public sealed class MainWindow : Window
     private string StatePath => Path.Combine(stateDir, "profiles.json");
     private Store store = new();
     private readonly ComboBox profiles = new(), console = new(), dlss = new(), fg = new(), fps = new(), hybridMode = new();
-    private readonly StackPanel hybridOptions = new();
+    private readonly StackPanel hybridOptions = new(), nvidiaOptions = new();
     private readonly TextBox name = new(), repo = new(), game = new(), log = new();
     private readonly CheckBox rt = new(){Content="Ray tracing (experimental)"}, water = new(){Content="Water light"}, reflection = new(){Content="Reflection estimate"}, thin = new(){Content="Thin lists"};
     private readonly TextBlock status = new(){Text="Ready"};
@@ -168,6 +168,13 @@ public sealed class MainWindow : Window
         Combo(hybridOptions,"Renderer mode (default: baseline)",hybridMode,new[]{"baseline","lookup","cleanup","both","compact"});
         hybridOptions.Children.Add(new TextBlock{Text="Experimental: compare baseline and compact first, with FG off. Compact reduces large new upload allocations. Cleanup may retain resources longer. Modes are reapplied on each launch.",TextWrapping=TextWrapping.Wrap,Foreground=B("#A9B3C4")});
         graphics.Children.Add(hybridOptions);
+        Section(nvidiaOptions,"NVIDIA ORIGINAL — FPS TUNING");
+        nvidiaOptions.Children.Add(new TextBlock{Text="For NVIDIA source compatible with v2026.11.29.01. Recommended 8 GB profile keeps reflection and water lighting; disables ray tracing for speed. Ultra performance (640x360 on Series S) is available separately. F2 shows what limits FPS. No cache reset or preload.",TextWrapping=TextWrapping.Wrap,Foreground=B("#A9B3C4")});
+        var nvidiaActions=new WrapPanel{Margin=new Thickness(0,8,0,0)};nvidiaOptions.Children.Add(nvidiaActions);
+        Btn(nvidiaActions,"NVIDIA FPS (DLSS FG 2x)",()=>ApplyNvidiaPreset("2"));
+        Btn(nvidiaActions,"NVIDIA native FPS (FG off)",()=>ApplyNvidiaPreset("0"));
+        Btn(nvidiaActions,"Copy current F1 settings",CopyNvidiaSettings);
+        graphics.Children.Add(nvidiaOptions);
         var presets=new WrapPanel();graphics.Children.Add(presets);
         Btn(presets,"Balanced",()=>Preset("quality","2"));
         Btn(presets,"Fast",()=>Preset("performance","2"));
@@ -266,6 +273,7 @@ public sealed class MainWindow : Window
         autoUpdate.IsChecked=p.AutoUpdate&&!IsLegacyHybrid(p.Repository);
         autoUpdate.Content=IsLegacyHybrid(p.Repository)?"Legacy Hybrid: upstream updates disabled":"Automatically check, update & build every 5 minutes";
         hybridOptions.Visibility=hybrid?Visibility.Visible:Visibility.Collapsed;
+        nvidiaOptions.Visibility=SupportsNvidiaCurrent(p.Repository)?Visibility.Visible:Visibility.Collapsed;
         if(hybrid)summary.Text+="  ·  HYBRID "+p.HybridMode.ToUpperInvariant();
         string rev=localCommit.Length==0?"Commit not checked":("Local "+localCommit+"  /  Upstream "+remoteCommit);
         updateInfo.Text="Repository: "+(string.IsNullOrWhiteSpace(p.Repository)?"Not selected":p.Repository)+"\n"+rev+(lastCheck.HasValue?"  /  Checked "+lastCheck.Value.ToString("HH:mm"):"")+
@@ -302,18 +310,19 @@ public sealed class MainWindow : Window
     {
         hybridMode.ItemsSource=IsManagedHybrid(p.Repository)?new[]{"baseline","lookup","cleanup","both","compact"}:new[]{"baseline","lookup","cleanup","both"};
         hybridMode.SelectedItem=p.HybridMode;
+        dlss.ItemsSource=SupportsNvidiaCurrent(p.Repository)?new[]{"quality","balanced","performance","ultraperformance","dlaa","off"}:new[]{"quality","balanced","performance","dlaa","off"};
         console.SelectedItem=p.ConsoleMode;dlss.SelectedItem=p.Dlss;fg.SelectedItem=p.Fg;fps.SelectedItem=p.Fps;
         rt.IsChecked=p.RayTracing;water.IsChecked=p.WaterLight;reflection.IsChecked=p.Reflection;thin.IsChecked=p.Thin;
     }
     private static void ReadSettings(Profile p)
     {
         if(string.IsNullOrWhiteSpace(p.Repository))return;
-        var path=Path.Combine(p.Repository,"victory-settings.txt");if(!File.Exists(path))return;
+        var path=SettingsPath(p);if(!File.Exists(path))return;
         var values=new Dictionary<string,string>();
         foreach(var line in File.ReadLines(path)){var m=Regex.Match(line,@"^\s*(VICTORY_[A-Z0-9_]+)\s*=(.*)$");if(m.Success)values[m.Groups[1].Value]=m.Groups[2].Value.Trim();}
         string Read(string k,string fallback)=>values.TryGetValue(k,out var v)?v:fallback;
         string mode=Read("VICTORY_MENU_CONSOLE",p.ConsoleMode);if(mode is "series-s" or "series-x")p.ConsoleMode=mode;
-        string d=Read("VICTORY_MENU_DLSS",p.Dlss);if(d is "quality" or "balanced" or "performance" or "dlaa" or "off")p.Dlss=d;
+        string d=Read("VICTORY_MENU_DLSS",p.Dlss);if(d is "quality" or "balanced" or "performance" or "dlaa" or "off"||(d=="ultraperformance"&&SupportsNvidiaCurrent(p.Repository)))p.Dlss=d;
         string f=Read("VICTORY_MENU_FRAMEGEN",p.Fg);if(f is "0" or "1" or "2")p.Fg=f=="1"?"2":f;if(p.Dlss=="off")p.Fg="0";
         string cap=Read("VICTORY_MENU_FPS",p.Fps);if(cap is "1000" or "120" or "60" or "30")p.Fps=cap;
         p.RayTracing=Read("VICTORY_BVH_BUILDER",p.RayTracing?"1":"")=="1";p.WaterLight=Read("VICTORY_WATER_LIGHT",p.WaterLight?"":"0")!="0";
@@ -336,6 +345,23 @@ public sealed class MainWindow : Window
             w.ApplySettings(p);var config=File.ReadAllText(file);
             if(!config.Contains("VICTORY_CUSTOM=keep")||!config.Contains("VICTORY_MENU_DLSS=balanced")||!Directory.GetFiles(r,"victory-settings.txt.bak-*").Any())return 1;
             p.Dlss="off";ReadSettings(p);if(p.Dlss!="balanced"||w.pages.Count!=4)return 2;
+            var oldHome=Environment.GetEnvironmentVariable("VICTORY_HOME");
+            try{
+                Environment.SetEnvironmentVariable("VICTORY_HOME",null);
+                var fox=Path.Combine(r,"scripts","play-foxhound.ps1");
+                File.WriteAllText(fox,"ultraperformance VICTORY_LEVELS_ON_DEMAND VICTORY_HEAP_SYNC_AT_SUBMIT $menuDir");
+                if(!SupportsNvidiaCurrent(r)||SeriesSResolution("ultraperformance")!="360")return 20;
+                p.Dlss="ultraperformance";w.ApplySettings(p,NvidiaFpsOverrides());
+                var nv=File.ReadAllText(file);
+                if(!nv.Contains("VICTORY_MENU_S_RES=360")||!nv.Contains("VICTORY_CUSTOM=keep")||!nv.Contains("VICTORY_LEVELS_ON_DEMAND=auto")||!nv.Contains("VICTORY_RELAY="))return 21;
+                p.Dlss="balanced";ReadSettings(p);if(p.Dlss!="ultraperformance")return 22;
+                var isolated=Path.Combine(dir,"upstream-home");Environment.SetEnvironmentVariable("VICTORY_HOME",isolated);
+                if(SettingsPath(p)!=Path.Combine(isolated,"victory-settings.txt"))return 23;
+                w.ApplySettings(p);if(!File.Exists(SettingsPath(p)))return 24;
+                Environment.SetEnvironmentVariable("VICTORY_HOME",null);
+                File.Delete(fox);p.Dlss="balanced";w.ApplySettings(p);
+                if(SupportsNvidiaCurrent(r))return 25;
+            }finally{Environment.SetEnvironmentVariable("VICTORY_HOME",oldHome);}
             w.repo.Text=r;w.game.Text=Path.Combine(dir,"test.exe");File.WriteAllText(w.game.Text,"");
             w.PersistCurrent();w.ShowPage("Graphics");w.ShowPage("Forks");w.ShowPage("Home");
             if(!w.IsReady())return 4;
@@ -389,6 +415,62 @@ public sealed class MainWindow : Window
     private void Say(string message){if(log.Text.Length>250000)log.Text=log.Text.Substring(log.Text.Length-150000);log.AppendText("["+DateTime.Now.ToString("HH:mm:ss")+"] "+message+Environment.NewLine);log.ScrollToEnd();}
     private Profile Active()=>current>=0&&current<store.Profiles.Count?store.Profiles[current]:throw new InvalidOperationException("Choose a profile.");
     private static string Choice(ComboBox c,string fallback)=>c.SelectedItem as string??fallback;
+    // The newer NVIDIA launcher recognizes Ultra Performance and uses
+    // VICTORY_HOME for saved menu settings. Detect the script contract, not
+    // the profile's display name. Never enable NVIDIA presets for Hybrid.
+    private static bool SupportsNvidiaCurrent(string dir)
+    {
+        if(string.IsNullOrWhiteSpace(dir)||IsHybridPath(dir))return false;
+        try{
+            var script=Path.Combine(dir,"scripts","play-foxhound.ps1");
+            if(!File.Exists(script))return false;
+            var text=File.ReadAllText(script);
+            return text.Contains("ultraperformance",StringComparison.Ordinal)&&text.Contains("VICTORY_LEVELS_ON_DEMAND",StringComparison.Ordinal)&&text.Contains("VICTORY_HEAP_SYNC_AT_SUBMIT",StringComparison.Ordinal)&&text.Contains("$menuDir",StringComparison.Ordinal);
+        }catch(IOException){return false;}catch(UnauthorizedAccessException){return false;}
+    }
+    private static string SettingsPath(Profile p)
+    {
+        var home=SupportsNvidiaCurrent(p.Repository)?Environment.GetEnvironmentVariable("VICTORY_HOME"):null;
+        return Path.Combine(string.IsNullOrWhiteSpace(home)?p.Repository:Path.GetFullPath(home),"victory-settings.txt");
+    }
+    private static string SeriesSResolution(string mode)=>mode switch{"quality"=>"720","balanced"=>"626","performance"=>"540","ultraperformance"=>"360","dlaa"=>"1080",_=>"720"};
+    private static Dictionary<string,string> NvidiaFpsOverrides()=>new(){
+        ["VICTORY_EARLY_DEPTH"]="1",["VICTORY_WC_NO_BACK"]="1",["VICTORY_SOFT_VIEWS"]="copies",
+        ["VICTORY_TEXTURE_NO_WAIT"]="1",["VICTORY_TEXTURE_POOL"]="1",["VICTORY_POOL_SMALL"]="1",
+        ["VICTORY_LEVELS_ON_DEMAND"]="auto",["VICTORY_TEXTURE_CATCHUP"]="0",
+        ["VICTORY_CARD_STEPS"]="2",["VICTORY_INDIRECT_BATCH"]="2",["VICTORY_RELAY"]="",
+        ["VICTORY_REPAINTED_EVERY"]="",["VICTORY_SLOT_EVICT"]="1",["VICTORY_ALLOCATOR_TRIM"]="1",["VICTORY_BUDGET_PACK"]="1",
+        ["VICTORY_FORCE_MFG_RTX40"]="0"
+    };
+    private void ApplyNvidiaPreset(string frameGen)
+    {
+        var p=Active();
+        if(!SupportsNvidiaCurrent(p.Repository))throw new InvalidOperationException("Select a compatible NVIDIA original profile first.");
+        if(GameRunning(p))throw new InvalidOperationException("Close the game before changing the FPS preset.");
+        if(MessageBox.Show("Apply Series S, DLSS Performance, FG "+frameGen+", RT off, water/reflection on and thin lists on? This also restores selected upstream streaming/copy defaults, including relay off. Texture No Wait can temporarily show blurry textures. Existing unrelated F1 settings, saves and caches stay untouched. A settings backup is kept.","NVIDIA FPS preset",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
+        console.SelectedItem="series-s";dlss.SelectedItem="performance";fg.SelectedItem=frameGen;fps.SelectedItem="1000";
+        rt.IsChecked=false;water.IsChecked=true;reflection.IsChecked=true;thin.IsChecked=true;
+        PersistCurrent();ApplySettings(p,NvidiaFpsOverrides());Say("NVIDIA FPS preset saved. Play Game to apply; no preload required.");RefreshDashboard();
+    }
+    private void CopyNvidiaSettings()
+    {
+        var p=Active();
+        if(!SupportsNvidiaCurrent(p.Repository))throw new InvalidOperationException("Select a compatible NVIDIA original profile first.");
+        var path=SettingsPath(p);
+        if(!File.Exists(path))throw new InvalidOperationException("No saved F1 settings yet. Save settings or play first.");
+        var keys=new HashSet<string>(NvidiaFpsOverrides().Keys,StringComparer.Ordinal){
+            "VICTORY_MENU_CONSOLE","VICTORY_MENU_DLSS","VICTORY_MENU_S_RES","VICTORY_MENU_RES","VICTORY_MENU_FRAMEGEN","VICTORY_MENU_FG_TYPE","VICTORY_MENU_FPS",
+            "VICTORY_BVH_BUILDER","VICTORY_WATER_LIGHT","VICTORY_AMBIENT","VICTORY_AMBIENT_SPECULAR","VICTORY_THIN","VICTORY_JOIN_PARTS","VICTORY_ASYNC_SUBMIT",
+            "VICTORY_TEXTURE_ROOM_PERCENT","VICTORY_FRAMEGEN_ROOM_RESERVE","VICTORY_NARROW_BARRIERS","VICTORY_CARD_BUFFERS_MIN_KB","VICTORY_DLSS_PRESET","VICTORY_ADVISOR"
+        };
+        var values=new Dictionary<string,string>(StringComparer.Ordinal);
+        foreach(var line in File.ReadLines(path)){
+            var m=Regex.Match(line,@"^\s*(VICTORY_[A-Z0-9_]+)\s*=(.*)$");
+            if(m.Success&&keys.Contains(m.Groups[1].Value))values[m.Groups[1].Value]=m.Groups[2].Value.Trim();
+        }
+        var report="NVIDIA saved F1 settings (not measured runtime; absent keys use launcher defaults)\n"+string.Join("\n",keys.OrderBy(k=>k).Select(k=>k+"="+(values.TryGetValue(k,out var v)?v:"<launcher default>")));
+        Clipboard.SetText(report);Say(report);Say("Settings copied to clipboard.");
+    }
     private void Preset(string d,string f){console.SelectedItem="series-s";dlss.SelectedItem=d;fg.SelectedItem=f;fps.SelectedItem="1000";rt.IsChecked=false;water.IsChecked=false;reflection.IsChecked=true;thin.IsChecked=true;}
     private void PersistCurrent()
     {
@@ -572,12 +654,16 @@ public sealed class MainWindow : Window
         if(!File.Exists(script))throw new InvalidOperationException("This fork has no scripts/play-nvidia.ps1. Only compatible launchers are supported.");
         return script;
     }
-    private void ApplySettings(Profile p)
+    private void ApplySettings(Profile p,Dictionary<string,string>? extra=null)
     {
-        RequireScript(p);var path=Path.Combine(RequireRepo(p),"victory-settings.txt");
+        RequireScript(p);
+        bool nvidia=SupportsNvidiaCurrent(p.Repository);
+        if(extra!=null&&!nvidia)throw new InvalidOperationException("NVIDIA FPS overrides are not supported by this profile.");
+        if(nvidia&&p.ConsoleMode=="series-s"&&p.Dlss=="dlaa")throw new InvalidOperationException("Series S DLAA is unavailable in this NVIDIA release. Choose Quality, Balanced, Performance or Ultra Performance.");
+        var path=SettingsPath(p);Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var values=new Dictionary<string,string>{
             ["VICTORY_MENU_CONSOLE"]=p.ConsoleMode,["VICTORY_MENU_DLSS"]=p.Dlss,["VICTORY_MENU_FRAMEGEN"]=p.Fg,
-            ["VICTORY_MENU_FG_TYPE"]="dlss",["VICTORY_MENU_FPS"]=p.Fps,["VICTORY_MENU_S_RES"]=p.Dlss switch{"quality"=>"720","balanced"=>"626","performance"=>"540","dlaa"=>"1080",_=>"720"},
+            ["VICTORY_MENU_FG_TYPE"]="dlss",["VICTORY_MENU_FPS"]=p.Fps,["VICTORY_MENU_S_RES"]=SeriesSResolution(p.Dlss),
             ["VICTORY_BVH_BUILDER"]=p.RayTracing?"1":"",["VICTORY_WATER_LIGHT"]=p.WaterLight?"":"0",
             ["VICTORY_AMBIENT_SPECULAR"]=p.Reflection?"1":"",["VICTORY_THIN"]=p.Thin?"1":"",
             ["VICTORY_JOIN_PARTS"]=p.Thin?"8":""
@@ -588,6 +674,7 @@ public sealed class MainWindow : Window
             values["VICTORY_HYBRID_BURY_ASIDE"]=p.HybridMode is "cleanup" or "both"?"1":"0";
             if(IsManagedHybrid(p.Repository))values["VICTORY_HYBRID_COMPACT_UPLOAD"]=p.HybridMode=="compact"?"1":"0";
         }
+        if(extra!=null)foreach(var kv in extra)values[kv.Key]=kv.Value;
         var lines=File.Exists(path)?File.ReadAllLines(path).ToList():new List<string>();
         lines.RemoveAll(line=>{var m=Regex.Match(line,@"^\s*(VICTORY_[A-Z0-9_]+)\s*=");return m.Success&&values.ContainsKey(m.Groups[1].Value);});
         lines.AddRange(values.Select(kv=>kv.Key+"="+kv.Value));

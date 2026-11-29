@@ -6,7 +6,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>VIC-GUI</AssemblyName>
-    <Version>0.6.4</Version>
+    <Version>0.6.5</Version>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
     <DebugType>none</DebugType>
     <StartupObject>VicGui.Program</StartupObject>

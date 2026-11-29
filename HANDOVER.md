@@ -1,5 +1,10 @@
 # CURRENT HANDOVER — 29 November 2026 (WIB)
 
+## Candidate v0.6.5 — NVIDIA original FPS settings (29 November 2026 WIB)
+- User reports official NVIDIA v2026.11.29.01 feels much better than Hybrid; actual current local F1 values/FPS unavailable. Upstream main/release 829188e969ffd2907e5867c5d9aca29bd91cb1b6 verified. No engine change or rebase requested.
+- Optional NVIDIA-only presets (FG 2x or off): Series S, Performance, RT off, water/reflections on, Thin on, known upstream streaming/copy defaults; no blind experimental barriers/constants switches, no forced MFG, no VRAM budget override. Presets explicitly confirmed, no auto application. Ultra Performance mapped 360; Series S DLAA rejected. Saved F1 file honors VICTORY_HOME only for detected current NVIDIA script contract. Copy current F1 settings uses allowlisted keys; not actual runtime telemetry. Existing settings backups, cache, save and Hybrid profile retained. Hardware FPS not measured. Windows CI/self-test and release required before installation.
+
+
 ## Validated CPU submission recovery — 29 Nov 2026 WIB
 - Engine PR #3 merged as 85f8ef656ea62f311e5e872978e5ba8c9c68a136; candidate c020414ba82edeb8e8f1973672e2808b1bb72e56 passed all 18 source/regression validation steps ([CI 46211228776](https://github.com/ShiroeZero/VIctory-Hybrid/actions/runs/46211228776)). Merge CI [46212770202](https://github.com/ShiroeZero/VIctory-Hybrid/actions/runs/46212770202) in_progress. Existing managed D:\VIctory-Hybrid profile, Update & Build once and Play Game with same settings; preserve cache, save, SDK and installation. No preload or GUI version bump. GPU performance and visual correctness unverified. Compare submission/refresh timing, early heap rounds/marks, FPS/frame-time and memory census in next gameplay log.
 
