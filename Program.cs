@@ -33,7 +33,7 @@ public sealed class Profile
     public string Fg { get; set; } = "2";
     public string Fps { get; set; } = "1000";
     public bool RayTracing { get; set; }
-    public bool WaterLight { get; set; }
+    public bool WaterLight { get; set; } = true;
     public bool Reflection { get; set; } = true;
     public bool Thin { get; set; } = true;
 }
@@ -378,6 +378,13 @@ public sealed partial class MainWindow : Window
                 p.Dlss="ultraperformance";w.ApplySettings(p,NvidiaFpsOverrides());
                 var nv=File.ReadAllText(file);
                 if(!nv.Contains("VICTORY_MENU_S_RES=360")||!nv.Contains("VICTORY_CUSTOM=keep")||!nv.Contains("VICTORY_LEVELS_ON_DEMAND=auto")||!nv.Contains("VICTORY_RELAY="))return 21;
+                File.AppendAllText(file,"VICTORY_MENU_FG_TYPE=fsr\nVICTORY_JOIN_PARTS=\nVICTORY_FUTURE_SETTING=keep\nVICTORY_ADVISOR=1\n");
+                w.ApplySettings(p,new Dictionary<string,string>{{"VICTORY_CONTROLS","gamepad"}},new HashSet<string>{"VICTORY_ADVISOR"});
+                var retained=ReadF1Values(file);
+                if(retained["VICTORY_MENU_FG_TYPE"]!="fsr"||retained["VICTORY_JOIN_PARTS"]!=""||retained["VICTORY_FUTURE_SETTING"]!="keep"||retained["VICTORY_CONTROLS"]!="gamepad"||retained.ContainsKey("VICTORY_ADVISOR"))return 33;
+                var backupsBefore=Directory.GetFiles(r,"victory-settings.txt.bak-*").Length;
+                w.ApplySettings(p);var backupAfter=Directory.GetFiles(r,"victory-settings.txt.bak-*").Length;
+                w.ApplySettings(p);if(Directory.GetFiles(r,"victory-settings.txt.bak-*").Length!=backupAfter||backupAfter<backupsBefore)return 34;
                 p.Dlss="balanced";p.DlssModel="k";w.ApplySettings(p);p.DlssModel="default";ReadSettings(p);if(p.Dlss!="balanced"||p.DlssModel!="k"||!File.ReadAllText(file).Contains("VICTORY_DLSS_PRESET=k"))return 22;
                 var isolated=Path.Combine(dir,"upstream-home");Environment.SetEnvironmentVariable("VICTORY_HOME",isolated);
                 if(SettingsPath(p)!=Path.Combine(isolated,"victory-settings.txt"))return 23;
@@ -491,7 +498,7 @@ public sealed partial class MainWindow : Window
     private void CopyNvidiaSettings()
     {
         var p=Active();
-        var path=SettingsPath(p);
+        RequireRepo(p);var path=SettingsPath(p);
         if(!File.Exists(path))throw new InvalidOperationException("No saved F1 settings yet. Save settings or play first.");
         var keys=new HashSet<string>(NvidiaFpsOverrides().Keys,StringComparer.Ordinal){
             "VICTORY_MENU_CONSOLE","VICTORY_MENU_DLSS","VICTORY_MENU_S_RES","VICTORY_MENU_RES","VICTORY_MENU_FRAMEGEN","VICTORY_MENU_FG_TYPE","VICTORY_MENU_FPS",

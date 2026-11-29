@@ -63,7 +63,7 @@ public sealed partial class MainWindow
     private Expander Fold(string title,FrameworkElement body)=>new(){Header=title,Content=body,Foreground=Foreground,Margin=new Thickness(0,10,0,5),Padding=new Thickness(0,8,0,0)};
     private void BuildF1Editor(Panel p)
     {
-        foreach(var group in F1Specs.GroupBy(x=>x.Group)){
+        foreach(var group in F1Specs.GroupBy(x=>x.Group).OrderBy(x=>x.Key switch{"Display & input"=>0,"Lighting & materials"=>1,"Performance (advanced)"=>2,"Memory & recovery"=>3,_=>4})){
             var body=new StackPanel{Margin=new Thickness(12,4,0,8)};
             foreach(var spec in group){
                 var row=new StackPanel();
