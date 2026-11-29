@@ -53,3 +53,7 @@ For compatible current NVIDIA and NVIDIA-based Hybrid, Graphics Settings offers 
 
 ## v0.7.0 — Engine profiles, grouped F1 settings and maintenance
 The current NVIDIA/Hybrid F1 controls are grouped by purpose with saved values and launcher-default choices. Explicit save preserves untouched advanced values, including FG type and Join Parts; playing a current engine with an existing F1 file reads it rather than rewriting it. Quality presets only change basic graphics. Profile removal backs up the store and deletes only the launcher entry, not folders. Maintenance contains local repository inspection, native build, warm-used/full preload, actual log/settings/cache/data folder shortcuts, full log export and settings backup restore. GPU selection, key binding editor, FSR4 and mod installation remain in-game. Existing paths and caches retained. Hardware performance not benchmarked.
+
+
+## v0.7.1 — launcher update rate-limit recovery
+The launcher REST release check is separate from engine Git updates. Automatic launcher checks at most every 30 minutes; manual checks at least one minute apart. HTTP 403/429 honors Retry-After and X-RateLimit-Reset with increasing backoff persisted across restarts. A blocked check is not reported as up-to-date. Open Releases opens the trusted repository release page without using the REST check. No token required, no retry loops, no change to download SHA-256 validation or engine files.
