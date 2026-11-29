@@ -1,5 +1,9 @@
 # CURRENT HANDOVER — 29 November 2026 (WIB)
 
+## v0.7.0 candidate (29 November 2026 WIB)
+- Grouped F1 controls from current menu source, explicit save/default removal, no blind preset overrides, profile-only remove with backup, maintenance/log export/restore and per-profile native build. Preserve current engine settings on play; legacy path unchanged. GPU selection, bindings, FSR4 and mods remain in-game. No engine deletion, cache clear, or runtime benchmark. Windows CI required.
+
+
 ## Candidate v0.6.6 — local tuning (29 Nov 2026 WIB)
 - NVIDIA-based Hybrid e07041f passed CI 46263027266; PR #4 pending updated CI. Compatible GUI offers Series S Quality, FG 2x/off, optional DLSS model K (not forced), Warm Used without launching game, per-profile native CPU build (off by default). Native build refuses inherited custom Rust flags; no global environment changes, cache deletion or preload. Existing profile paths and old legacy behavior retained. Windows CI required before release. Actual FPS/stuttering gain unverified; CHECK6960 repo unavailable, no donor code imported.
 
