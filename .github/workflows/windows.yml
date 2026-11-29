@@ -1,7 +1,7 @@
 name: Windows build
 on:
   push:
-    branches: [main]
+    branches: [main, gui-maintenance-20261129]
   pull_request:
     branches: [main]
   workflow_dispatch:
