@@ -1,5 +1,9 @@
 # CURRENT HANDOVER — 29 November 2026 (WIB)
 
+## CPU submission recovery checkpoint — 29 Nov 2026 WIB
+- Engine [PR #3](https://github.com/ShiroeZero/VIctory-Hybrid/pull/3), head c020414ba82edeb8e8f1973672e2808b1bb72e56, candidate Windows CI [46211228776](https://github.com/ShiroeZero/VIctory-Hybrid/actions/runs/46211228776) in_progress. Direct descriptor heap marks, reusable refresh allocations, grouped worker claims and redundant optional watch look-ahead avoidance. Main retains previous validated upstream merge until latest CI passes; no measured GPU performance claim. GUI v0.6.4 unchanged. Preserve D:\VIctory-Hybrid, caches, settings, saves and existing launcher; no forced preload.
+
+
 ## Validated integrated NVIDIA merge checkpoint
 - PR #2 merged as be5aa5e986f06324577627c0fa4d6594d93f9578; candidate 70dfee7fa06be494a259ec9dd37d34ca435fad95 passed all combined Windows CI steps ([run 46208512150](https://github.com/ShiroeZero/VIctory-Hybrid/actions/runs/46208512150)). Merge CI [46209100299](https://github.com/ShiroeZero/VIctory-Hybrid/actions/runs/46209100299) in_progress at this checkpoint. Existing managed profile D:\VIctory-Hybrid, Update & Build once, Play Game with existing settings, no forced preload. GPU runtime and FPS still unverified. Preserve all caches, saves and installations; GUI v0.6.4 unchanged.
 
