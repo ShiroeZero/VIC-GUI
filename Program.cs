@@ -108,6 +108,7 @@ public sealed partial class MainWindow : Window
         var home=MakeButton("←  Home",false);locked.Remove(home);home.Click+=(_,_)=>ShowPage("Home");nav.Children.Add(home);
         var activity=MakeButton("Activity log",false);locked.Remove(activity);activity.Click+=(_,_)=>ShowPage("Logs");nav.Children.Add(activity);
         var launcherUpdate=MakeButton("Update VIC-GUI",false);launcherUpdate.Click+=async(_,_)=>await CheckLauncherUpdate(true);nav.Children.Add(launcherUpdate);
+        var releases=MakeButton("Open Releases",false);releases.Click+=(_,_)=>Safe(LauncherUpdater.OpenReleases);nav.Children.Add(releases);
         DockPanel.SetDock(nav,Dock.Top);root.Children.Add(nav);root.Children.Add(pageHost);
         // Home dashboard: prominent play banner and six real action cards.
         var dashboard=new StackPanel();
@@ -218,15 +219,17 @@ public sealed partial class MainWindow : Window
     private async Task CheckLauncherUpdate(bool manual)
     {
         if(launcherChecking||busy||closingForUpdate||current<0)return;
-        if(!manual&&(page=="Forks"||page=="Graphics"||GameRunning(Active())))return;
+        if(!manual&&(page=="Forks"||page=="Graphics"||page=="Maintenance"||GameRunning(Active())))return;
         launcherChecking=true;
         bool ownBusy=false;
         try{
             if(manual)status.Text="Checking VIC-GUI release...";
-            var release=await LauncherUpdater.CheckAsync();
+            var check=await LauncherUpdater.CheckAsync(stateDir,manual);
             if(closingForUpdate||busy)return;
-            if(release==null){if(manual){status.Text="VIC-GUI is up to date";Say(status.Text);}return;}
-            if(!manual&&(page=="Forks"||page=="Graphics"||dismissedLauncherVersion==release.Tag))return;
+            if(check.Deferred){if(manual){status.Text=check.Message;Say(check.Message);}return;}
+            var release=check.Release;
+            if(release==null){if(manual){status.Text=check.Message;Say(status.Text);}return;}
+            if(!manual&&(page=="Forks"||page=="Graphics"||page=="Maintenance"||dismissedLauncherVersion==release.Tag))return;
             if(GameRunning(Active())){if(manual)Say("Close the game and builds before updating VIC-GUI.");return;}
             ownBusy=true;busy=true;foreach(var c in locked)c.IsEnabled=false;
             if(MessageBox.Show("VIC-GUI "+release.Tag+" is available. Download, verify, replace this EXE and restart? Your profiles, game and engine files stay untouched.","VIC-GUI update",MessageBoxButton.YesNo,MessageBoxImage.Information)!=MessageBoxResult.Yes){

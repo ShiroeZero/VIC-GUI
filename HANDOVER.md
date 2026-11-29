@@ -1,5 +1,9 @@
 # CURRENT HANDOVER — 29 November 2026 (WIB)
 
+## v0.7.1 candidate — GitHub API rate-limit handling
+- User screenshot showed HTTP 403 rate limit exceeded in v0.6.6. Latest v0.7.0 source still had a five-minute REST poll and EnsureSuccessStatusCode. New separate 30-min launcher cadence, 1-min manual floor, persisted 403/429 retry deadline, header-aware exponential delay, browser Releases shortcut. Engine Git checks unchanged. Offline header/state regression tests; Windows CI/release pending. No live client rate-limit reset time known.
+
+
 ## v0.7.0 candidate (29 November 2026 WIB)
 - Grouped F1 controls from current menu source, explicit save/default removal, no blind preset overrides, profile-only remove with backup, maintenance/log export/restore and per-profile native build. Preserve current engine settings on play; legacy path unchanged. GPU selection, bindings, FSR4 and mods remain in-game. No engine deletion, cache clear, or runtime benchmark. Windows CI required.
 
