@@ -1,5 +1,9 @@
 # CURRENT HANDOVER — 29 November 2026 (WIB)
 
+## Validated integrated NVIDIA merge checkpoint
+- PR #2 merged as be5aa5e986f06324577627c0fa4d6594d93f9578; candidate 70dfee7fa06be494a259ec9dd37d34ca435fad95 passed all combined Windows CI steps ([run 46208512150](https://github.com/ShiroeZero/VIctory-Hybrid/actions/runs/46208512150)). Merge CI [46209100299](https://github.com/ShiroeZero/VIctory-Hybrid/actions/runs/46209100299) in_progress at this checkpoint. Existing managed profile D:\VIctory-Hybrid, Update & Build once, Play Game with existing settings, no forced preload. GPU runtime and FPS still unverified. Preserve all caches, saves and installations; GUI v0.6.4 unchanged.
+
+
 ## Combined upstream optimization candidate — 29 Nov 2026 WIB
 Engine [PR #2](https://github.com/ShiroeZero/VIctory-Hybrid/pull/2), head 70dfee7fa06be494a259ec9dd37d34ca435fad95. Eleven upstream ports/adaptations plus existing renderer recovery; conflict resolved; latest combined CI required before merge. Prior branch CI 46208409768 was running. GUI v0.6.4 unchanged. Keep existing D:\VIctory-Hybrid profile, cache, saves, settings and installation; no forced preload. Other upstream changes remain unported; actual FPS unverified.
 
