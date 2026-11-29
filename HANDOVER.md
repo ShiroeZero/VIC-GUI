@@ -1,5 +1,9 @@
 # CURRENT HANDOVER — 29 November 2026 (WIB)
 
+## Selective NVIDIA update checkpoint — 29 Nov 2026 WIB
+- Upstream 05a269d86306da6f0c68b69d68f57ae2f7539849 peak-based target reservation ported into existing [recovery PR #2](https://github.com/ShiroeZero/VIctory-Hybrid/pull/2), head a6427639c314625801f63cdcaa080f6a0d3a12e2. Previous recovery CI 46175791540 passed, combined candidate CI not yet listed. Main remains prior stable functional build until full combined validation. Upstream latest release v2026.11.28.03 at check; upstream main f9dfb76 contains broader changes not merged blindly. Existing cache/save/settings/install paths unchanged; no preload or launcher release bump. Actual GPU FPS/rendering still unverified. Port preserves flat reserve override, Hybrid opt-out and explicit SETTLE_MS=0 behavior.
+
+
 ## Renderer recovery checkpoint — 29 Nov 2026 WIB
 Engine [PR #2](https://github.com/ShiroeZero/VIctory-Hybrid/pull/2) head 5a2da3abd4fdef5de0e28ef99fdc30c58a301f0d, [Windows CI](https://github.com/ShiroeZero/VIctory-Hybrid/actions/runs/46175791540) in_progress. Candidate addresses descriptor texture retry readiness, incomplete CBV tables, DLSS present proxy and worker overhead; engine main remains previous validated build until candidate validation. GUI v0.6.4 unchanged; no version bump or migration. Do not force cache deletion, preload, save changes or new settings. No hardware FPS result; Wave64, high-slot remapping and lighting are unresolved.
 
