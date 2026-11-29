@@ -28,6 +28,8 @@ public sealed class Profile
     public string BuiltCommit { get; set; } = "";
     public string ConsoleMode { get; set; } = "series-s";
     public string Dlss { get; set; } = "balanced";
+    public string DlssModel { get; set; } = "default";
+    public bool NativeCpu { get; set; }
     public string Fg { get; set; } = "2";
     public string Fps { get; set; } = "1000";
     public bool RayTracing { get; set; }
@@ -68,7 +70,8 @@ public sealed class MainWindow : Window
     private Button? playButton;
     private string StatePath => Path.Combine(stateDir, "profiles.json");
     private Store store = new();
-    private readonly ComboBox profiles = new(), console = new(), dlss = new(), fg = new(), fps = new(), hybridMode = new();
+    private readonly ComboBox profiles = new(), console = new(), dlss = new(), fg = new(), fps = new(), hybridMode = new(), dlssModel = new();
+    private readonly CheckBox nativeCpu = new(){Content="Native CPU build (this PC only; next build)"};
     private readonly StackPanel hybridOptions = new(), nvidiaOptions = new();
     private readonly TextBox name = new(), repo = new(), game = new(), log = new();
     private readonly CheckBox rt = new(){Content="Ray tracing (experimental)"}, water = new(){Content="Water light"}, reflection = new(){Content="Reflection estimate"}, thin = new(){Content="Thin lists"};
@@ -155,6 +158,8 @@ public sealed class MainWindow : Window
         BtnAsync(setupActions,"Install managed Hybrid",InstallHybrid);
         Btn(setupActions,"Add existing Hybrid",()=>{var d=new OpenFolderDialog{Title="Select existing VIctory-Hybrid folder"};if(d.ShowDialog()==true){if(!IsHybridPath(d.FolderName))throw new InvalidOperationException("No HYBRID.md marker found.");AddHybrid(d.FolderName,Active().Game,Active().Repository);ShowPage("Home");}});
         BtnAsync(setupActions,"Build only",async()=>{ShowPage("Logs");await BuildOnly();});
+        nativeCpu.Foreground=Foreground;nativeCpu.Margin=new Thickness(0,10,0,4);install.Children.Add(nativeCpu);locked.Add(nativeCpu);
+        install.Children.Add(new TextBlock{Text="Optional: compile Rust for this CPU with target-cpu=native on the next build. Existing executable is backed up. Not portable; no FPS gain guaranteed. Leave unchecked for the standard build.",TextWrapping=TextWrapping.Wrap,Foreground=B("#A9B3C4")});
         install.Children.Add(new TextBlock{Text="Each profile needs its own existing local clone. Only trusted forks with scripts/play-nvidia.ps1 are supported. Game files are never copied or downloaded.",TextWrapping=TextWrapping.Wrap,Foreground=B("#A9B3C4"),Margin=new Thickness(0,14,0,0)});
         pages["Forks"]=Scroll(install);
         var graphics=new StackPanel();
@@ -168,11 +173,16 @@ public sealed class MainWindow : Window
         Combo(hybridOptions,"Renderer mode (default: baseline)",hybridMode,new[]{"baseline","lookup","cleanup","both","compact"});
         hybridOptions.Children.Add(new TextBlock{Text="Experimental: compare baseline and compact first, with FG off. Compact reduces large new upload allocations. Cleanup may retain resources longer. Modes are reapplied on each launch.",TextWrapping=TextWrapping.Wrap,Foreground=B("#A9B3C4")});
         graphics.Children.Add(hybridOptions);
-        Section(nvidiaOptions,"NVIDIA ORIGINAL — FPS TUNING");
-        nvidiaOptions.Children.Add(new TextBlock{Text="For NVIDIA source compatible with v2026.11.29.01. Recommended 8 GB profile keeps reflection and water lighting; disables ray tracing for speed. Ultra performance (640x360 on Series S) is available separately. F2 shows what limits FPS. No cache reset or preload.",TextWrapping=TextWrapping.Wrap,Foreground=B("#A9B3C4")});
+        Section(nvidiaOptions,"NVIDIA ENGINE — QUALITY & PERFORMANCE");
+        Combo(nvidiaOptions,"DLSS model",dlssModel,new[]{"default","auto","k","j","m","l"});
+        nvidiaOptions.Children.Add(new TextBlock{Text="For NVIDIA original and the new NVIDIA-based Hybrid. The 8 GB Quality preset keeps reflection and water lighting, RT off, Thin on. Model K is optional. Warm Used prepares previously recorded pipelines only, without launching the game.",TextWrapping=TextWrapping.Wrap,Foreground=B("#A9B3C4")});
         var nvidiaActions=new WrapPanel{Margin=new Thickness(0,8,0,0)};nvidiaOptions.Children.Add(nvidiaActions);
-        Btn(nvidiaActions,"NVIDIA FPS (DLSS FG 2x)",()=>ApplyNvidiaPreset("2"));
-        Btn(nvidiaActions,"NVIDIA native FPS (FG off)",()=>ApplyNvidiaPreset("0"));
+        Btn(nvidiaActions,"8 GB Quality (FG 2x)",()=>ApplyNvidiaPreset("2"));
+        Btn(nvidiaActions,"8 GB Quality (FG off)",()=>ApplyNvidiaPreset("0"));
+        BtnAsync(nvidiaActions,"Warm Used Pipelines",async()=>{
+            if(MessageBox.Show("Prepare only previously recorded pipelines for this profile? The game will not start; caches and saves are preserved.","Warm Used Pipelines",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
+            ShowPage("Logs");await Play(false,true);
+        });
         Btn(nvidiaActions,"Copy current F1 settings",CopyNvidiaSettings);
         graphics.Children.Add(nvidiaOptions);
         var presets=new WrapPanel();graphics.Children.Add(presets);
@@ -311,6 +321,7 @@ public sealed class MainWindow : Window
         hybridMode.ItemsSource=IsManagedHybrid(p.Repository)?new[]{"baseline","lookup","cleanup","both","compact"}:new[]{"baseline","lookup","cleanup","both"};
         hybridMode.SelectedItem=p.HybridMode;
         dlss.ItemsSource=SupportsNvidiaCurrent(p.Repository)?new[]{"quality","balanced","performance","ultraperformance","dlaa","off"}:new[]{"quality","balanced","performance","dlaa","off"};
+        dlssModel.SelectedItem=p.DlssModel;nativeCpu.IsChecked=p.NativeCpu;
         console.SelectedItem=p.ConsoleMode;dlss.SelectedItem=p.Dlss;fg.SelectedItem=p.Fg;fps.SelectedItem=p.Fps;
         rt.IsChecked=p.RayTracing;water.IsChecked=p.WaterLight;reflection.IsChecked=p.Reflection;thin.IsChecked=p.Thin;
     }
@@ -323,6 +334,7 @@ public sealed class MainWindow : Window
         string Read(string k,string fallback)=>values.TryGetValue(k,out var v)?v:fallback;
         string mode=Read("VICTORY_MENU_CONSOLE",p.ConsoleMode);if(mode is "series-s" or "series-x")p.ConsoleMode=mode;
         string d=Read("VICTORY_MENU_DLSS",p.Dlss);if(d is "quality" or "balanced" or "performance" or "dlaa" or "off"||(d=="ultraperformance"&&SupportsNvidiaCurrent(p.Repository)))p.Dlss=d;
+        if(SupportsNvidiaCurrent(p.Repository)){string model=Read("VICTORY_DLSS_PRESET","");p.DlssModel=model is "auto" or "k" or "j" or "m" or "l"?model:"default";}
         string f=Read("VICTORY_MENU_FRAMEGEN",p.Fg);if(f is "0" or "1" or "2")p.Fg=f=="1"?"2":f;if(p.Dlss=="off")p.Fg="0";
         string cap=Read("VICTORY_MENU_FPS",p.Fps);if(cap is "1000" or "120" or "60" or "30")p.Fps=cap;
         p.RayTracing=Read("VICTORY_BVH_BUILDER",p.RayTracing?"1":"")=="1";p.WaterLight=Read("VICTORY_WATER_LIGHT",p.WaterLight?"":"0")!="0";
@@ -334,6 +346,8 @@ public sealed class MainWindow : Window
         try{
             Directory.CreateDirectory(dir);
             if(!LauncherUpdater.SelfTest())return 17;
+            if(NativeRustFlags(null,null,null)!="-C target-cpu=native"||new Profile().NativeCpu)return 26;
+            try{NativeRustFlags("-C target-cpu=generic",null,null);return 27;}catch(InvalidOperationException){}
             var labelA=ProfileLabel(new Profile{Name="VIctory-Hybrid (managed)",Repository=@"D:\VIctory-Hybrid"});
             var labelB=ProfileLabel(new Profile{Name="VIctory-Hybrid (managed)",Repository=@"D:\VIctory-Hybrid-engine"});
             if(labelA==labelB||!labelA.EndsWith(@"D:\VIctory-Hybrid",StringComparison.Ordinal)||!labelB.EndsWith(@"D:\VIctory-Hybrid-engine",StringComparison.Ordinal)||!ProfileLabel(new Profile()).Contains("Repository not selected"))return 19;
@@ -354,9 +368,10 @@ public sealed class MainWindow : Window
                 p.Dlss="ultraperformance";w.ApplySettings(p,NvidiaFpsOverrides());
                 var nv=File.ReadAllText(file);
                 if(!nv.Contains("VICTORY_MENU_S_RES=360")||!nv.Contains("VICTORY_CUSTOM=keep")||!nv.Contains("VICTORY_LEVELS_ON_DEMAND=auto")||!nv.Contains("VICTORY_RELAY="))return 21;
-                p.Dlss="balanced";ReadSettings(p);if(p.Dlss!="ultraperformance")return 22;
+                p.Dlss="balanced";p.DlssModel="k";w.ApplySettings(p);p.DlssModel="default";ReadSettings(p);if(p.Dlss!="balanced"||p.DlssModel!="k"||!File.ReadAllText(file).Contains("VICTORY_DLSS_PRESET=k"))return 22;
                 var isolated=Path.Combine(dir,"upstream-home");Environment.SetEnvironmentVariable("VICTORY_HOME",isolated);
                 if(SettingsPath(p)!=Path.Combine(isolated,"victory-settings.txt"))return 23;
+                File.WriteAllText(Path.Combine(r,"HYBRID.md"),"test");if(!SupportsNvidiaCurrent(r)||SettingsPath(p)!=file)return 28;File.Delete(Path.Combine(r,"HYBRID.md"));
                 w.ApplySettings(p);if(!File.Exists(SettingsPath(p)))return 24;
                 Environment.SetEnvironmentVariable("VICTORY_HOME",null);
                 File.Delete(fox);p.Dlss="balanced";w.ApplySettings(p);
@@ -386,7 +401,17 @@ public sealed class MainWindow : Window
                 finally{frame.Continue=false;}
             }));
             System.Windows.Threading.Dispatcher.PushFrame(frame);
-            return result;
+            if(result!=0)return result;
+            File.WriteAllText(Path.Combine(r,"scripts","play-foxhound.ps1"),"ultraperformance VICTORY_LEVELS_ON_DEMAND VICTORY_HEAP_SYNC_AT_SUBMIT $menuDir $WarmUsed");
+            File.WriteAllText(Path.Combine(r,"scripts","play-nvidia.ps1"),"param([string]$Exe,[string]$Dlss,[string]$Fps,[switch]$SeriesS,[switch]$FrameGen,[int]$FrameGenX,[string]$FgType,[switch]$Preload,[switch]$WarmUsed)\nif (!$WarmUsed -or $Preload) { exit 9 }; exit 0\n");
+            var saved=File.ReadAllText(file);var warmFrame=new System.Windows.Threading.DispatcherFrame();int warmResult=29;
+            w.Dispatcher.BeginInvoke(new Action(async()=>{
+                try{await w.Play(false,true);warmResult=File.ReadAllText(file)==saved?0:30;}
+                catch(Exception ex){Console.Error.WriteLine(ex);warmResult=31;}
+                finally{warmFrame.Continue=false;}
+            }));
+            System.Windows.Threading.Dispatcher.PushFrame(warmFrame);
+            return warmResult;
         }catch(Exception ex){Console.Error.WriteLine(ex);return 3;}finally{try{Directory.Delete(dir,true);}catch{}}
     }
     private void Section(Panel p,string text)=>p.Children.Add(new TextBlock{Text=text,FontWeight=FontWeights.Bold,Foreground=B("#98A8BC"),Margin=new Thickness(0,16,0,8)});
@@ -417,10 +442,10 @@ public sealed class MainWindow : Window
     private static string Choice(ComboBox c,string fallback)=>c.SelectedItem as string??fallback;
     // The newer NVIDIA launcher recognizes Ultra Performance and uses
     // VICTORY_HOME for saved menu settings. Detect the script contract, not
-    // the profile's display name. Never enable NVIDIA presets for Hybrid.
+    // the profile's display name; compatible new Hybrid has the same options.
     private static bool SupportsNvidiaCurrent(string dir)
     {
-        if(string.IsNullOrWhiteSpace(dir)||IsHybridPath(dir))return false;
+        if(string.IsNullOrWhiteSpace(dir))return false;
         try{
             var script=Path.Combine(dir,"scripts","play-foxhound.ps1");
             if(!File.Exists(script))return false;
@@ -430,7 +455,7 @@ public sealed class MainWindow : Window
     }
     private static string SettingsPath(Profile p)
     {
-        var home=SupportsNvidiaCurrent(p.Repository)?Environment.GetEnvironmentVariable("VICTORY_HOME"):null;
+        var home=SupportsNvidiaCurrent(p.Repository)&&!IsHybridPath(p.Repository)?Environment.GetEnvironmentVariable("VICTORY_HOME"):null;
         return Path.Combine(string.IsNullOrWhiteSpace(home)?p.Repository:Path.GetFullPath(home),"victory-settings.txt");
     }
     private static string SeriesSResolution(string mode)=>mode switch{"quality"=>"720","balanced"=>"626","performance"=>"540","ultraperformance"=>"360","dlaa"=>"1080",_=>"720"};
@@ -445,17 +470,17 @@ public sealed class MainWindow : Window
     private void ApplyNvidiaPreset(string frameGen)
     {
         var p=Active();
-        if(!SupportsNvidiaCurrent(p.Repository))throw new InvalidOperationException("Select a compatible NVIDIA original profile first.");
+        if(!SupportsNvidiaCurrent(p.Repository))throw new InvalidOperationException("Select a compatible NVIDIA engine profile first.");
         if(GameRunning(p))throw new InvalidOperationException("Close the game before changing the FPS preset.");
-        if(MessageBox.Show("Apply Series S, DLSS Performance, FG "+frameGen+", RT off, water/reflection on and thin lists on? This also restores selected upstream streaming/copy defaults, including relay off. Texture No Wait can temporarily show blurry textures. Existing unrelated F1 settings, saves and caches stay untouched. A settings backup is kept.","NVIDIA FPS preset",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
-        console.SelectedItem="series-s";dlss.SelectedItem="performance";fg.SelectedItem=frameGen;fps.SelectedItem="1000";
+        if(MessageBox.Show("Apply Series S, DLSS Quality, FG "+frameGen+", RT off, water/reflection on and thin lists on? This also restores selected upstream streaming/copy defaults, including relay off. Texture No Wait can temporarily show blurry textures. Existing unrelated F1 settings, saves and caches stay untouched. A settings backup is kept.","NVIDIA FPS preset",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
+        console.SelectedItem="series-s";dlss.SelectedItem="quality";fg.SelectedItem=frameGen;fps.SelectedItem="1000";
         rt.IsChecked=false;water.IsChecked=true;reflection.IsChecked=true;thin.IsChecked=true;
         PersistCurrent();ApplySettings(p,NvidiaFpsOverrides());Say("NVIDIA FPS preset saved. Play Game to apply; no preload required.");RefreshDashboard();
     }
     private void CopyNvidiaSettings()
     {
         var p=Active();
-        if(!SupportsNvidiaCurrent(p.Repository))throw new InvalidOperationException("Select a compatible NVIDIA original profile first.");
+        if(!SupportsNvidiaCurrent(p.Repository))throw new InvalidOperationException("Select a compatible NVIDIA engine profile first.");
         var path=SettingsPath(p);
         if(!File.Exists(path))throw new InvalidOperationException("No saved F1 settings yet. Save settings or play first.");
         var keys=new HashSet<string>(NvidiaFpsOverrides().Keys,StringComparer.Ordinal){
@@ -477,6 +502,7 @@ public sealed class MainWindow : Window
         if(current<0)return;
         var p=Active();p.Name=string.IsNullOrWhiteSpace(name.Text)?"Profile":name.Text.Trim();if(!string.Equals(p.Repository,repo.Text.Trim(),StringComparison.OrdinalIgnoreCase)){p.BuildPending=false;p.AutoPaused=false;p.BuiltCommit="";localCommit=remoteCommit="";lastCheck=null;}
         p.Repository=repo.Text.Trim();p.Game=game.Text.Trim();p.HybridMode=Choice(hybridMode,"baseline");if(IsLegacyHybrid(p.Repository))p.AutoUpdate=false;
+        p.NativeCpu=nativeCpu.IsChecked==true;p.DlssModel=Choice(dlssModel,"default");
         p.ConsoleMode=Choice(console,"series-s");p.Dlss=Choice(dlss,"balanced");p.Fg=p.Dlss=="off"?"0":Choice(fg,"2");if(p.Dlss=="off")fg.SelectedItem="0";p.Fps=Choice(fps,"1000");
         p.RayTracing=rt.IsChecked==true;p.WaterLight=water.IsChecked==true;p.Reflection=reflection.IsChecked==true;p.Thin=thin.IsChecked==true;
         SaveStore();
@@ -674,6 +700,7 @@ public sealed class MainWindow : Window
             values["VICTORY_HYBRID_BURY_ASIDE"]=p.HybridMode is "cleanup" or "both"?"1":"0";
             if(IsManagedHybrid(p.Repository))values["VICTORY_HYBRID_COMPACT_UPLOAD"]=p.HybridMode=="compact"?"1":"0";
         }
+        if(nvidia)values["VICTORY_DLSS_PRESET"]=p.DlssModel is "auto" or "k" or "j" or "m" or "l"?p.DlssModel:"";
         if(extra!=null)foreach(var kv in extra)values[kv.Key]=kv.Value;
         var lines=File.Exists(path)?File.ReadAllLines(path).ToList():new List<string>();
         lines.RemoveAll(line=>{var m=Regex.Match(line,@"^\s*(VICTORY_[A-Z0-9_]+)\s*=");return m.Success&&values.ContainsKey(m.Groups[1].Value);});
@@ -688,23 +715,28 @@ public sealed class MainWindow : Window
         catch(Exception ex){status.Text="Operation failed";Error(ex);}
         finally{busy=false;foreach(var c in locked)c.IsEnabled=true;}
     }
-    private async Task Play(bool preload)
+    private async Task Play(bool preload,bool warmUsed=false)
     {
         var p=Active();var dir=RequireRepo(p);var script=RequireScript(p);
         if(!File.Exists(p.Game)||!string.Equals(Path.GetExtension(p.Game),".exe",StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException("Select a valid game executable.");
         if(p.BuildPending)throw new InvalidOperationException("Updated source has not built successfully. Use Update & Build or Build only before playing.");
         if(GameRunning(p))throw new InvalidOperationException("A VIctory/game process is already running.");
-        ApplySettings(p);
-        if(!File.Exists(Path.Combine(dir,"target","release","victory.exe")))await Build(dir);
+        if(warmUsed){
+            if(!SupportsNvidiaCurrent(dir)||!File.ReadAllText(Path.Combine(dir,"scripts","play-foxhound.ps1")).Contains("$WarmUsed",StringComparison.Ordinal))throw new InvalidOperationException("This engine does not support Warm Used Pipelines.");
+            if(!File.Exists(Path.Combine(dir,"target","release","victory.exe")))throw new InvalidOperationException("Build the engine first.");
+        }else{
+            ApplySettings(p);
+            if(!File.Exists(Path.Combine(dir,"target","release","victory.exe")))await Build(dir);
+        }
         // -File does not reliably propagate a native child exit code. Explicitly relay it.
         static string Q(string value)=>"'"+value.Replace("'","''")+"'";
         var psArgs=new List<string>{Q(script),"-Exe",Q(Path.GetFullPath(p.Game)),"-Dlss",Q(p.Dlss),"-Fps",p.Fps};
         if(p.ConsoleMode=="series-s")psArgs.Add("-SeriesS");
         if(p.Fg=="2")psArgs.AddRange(new[]{"-FrameGen","-FrameGenX","2","-FgType","dlss"});
-        if(preload)psArgs.Add("-Preload");
+        if(warmUsed)psArgs.Add("-WarmUsed");else if(preload)psArgs.Add("-Preload");
         var command="$ErrorActionPreference='Continue'; $global:LASTEXITCODE=0; & "+string.Join(" ",psArgs)+"; $ok=$?; $code=$LASTEXITCODE; if ($code -ne 0) { exit $code }; if (-not $ok) { exit 1 }; exit 0";
         var encoded=Convert.ToBase64String(Encoding.Unicode.GetBytes(command));
-        status.Text="Game running";try{await Must("powershell.exe",new[]{"-NoProfile","-ExecutionPolicy","Bypass","-EncodedCommand",encoded},dir);Say("Game exited.");}
+        status.Text=warmUsed?"Warming recorded pipelines...":"Game running";try{await Must("powershell.exe",new[]{"-NoProfile","-ExecutionPolicy","Bypass","-EncodedCommand",encoded},dir);Say(warmUsed?"Warm Used Pipelines finished.":"Game exited.");if(warmUsed)status.Text="Warm Used completed — ready to play";}
         finally{ReadSettings(p);LoadGraphics(p);SaveStore();}
     }
     private static void OpenDir(string path)
@@ -712,11 +744,21 @@ public sealed class MainWindow : Window
         if(!Directory.Exists(path))throw new DirectoryNotFoundException(path);
         Process.Start(new ProcessStartInfo(path){UseShellExecute=true});
     }
+    private static string NativeRustFlags(string? plain,string? encoded,string? cargoFlags)
+    {
+        if(!string.IsNullOrWhiteSpace(encoded)||!string.IsNullOrWhiteSpace(cargoFlags)||!string.IsNullOrWhiteSpace(plain))throw new InvalidOperationException("Native CPU build requires no inherited RUSTFLAGS, CARGO_ENCODED_RUSTFLAGS or CARGO_BUILD_RUSTFLAGS; uncheck Native CPU to retain custom flags.");
+        return "-C target-cpu=native";
+    }
     private async Task<(int Code,string Output)> Run(string exe,IEnumerable<string> args,string dir)
     {
         var psi=new ProcessStartInfo(exe){WorkingDirectory=dir,UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
         foreach(var a in args)psi.ArgumentList.Add(a);
         if(exe=="git")psi.Environment["GIT_TERMINAL_PROMPT"]="0";
+        if(exe=="cargo"&&current>=0&&Active().NativeCpu){
+            string? Env(string key)=>psi.Environment.TryGetValue(key,out var value)?value:null;
+            psi.Environment["RUSTFLAGS"]=NativeRustFlags(Env("RUSTFLAGS"),Env("CARGO_ENCODED_RUSTFLAGS"),Env("CARGO_BUILD_RUSTFLAGS"));
+            Say("Building for this CPU only: -C target-cpu=native");
+        }
         if(exe=="powershell.exe"&&current>=0&&IsHybridPath(dir))
         {
             var data=Path.GetFullPath(dir)+"-data";

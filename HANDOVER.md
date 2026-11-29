@@ -1,5 +1,9 @@
 # CURRENT HANDOVER — 29 November 2026 (WIB)
 
+## Candidate v0.6.6 — local tuning (29 Nov 2026 WIB)
+- NVIDIA-based Hybrid e07041f passed CI 46263027266; PR #4 pending updated CI. Compatible GUI offers Series S Quality, FG 2x/off, optional DLSS model K (not forced), Warm Used without launching game, per-profile native CPU build (off by default). Native build refuses inherited custom Rust flags; no global environment changes, cache deletion or preload. Existing profile paths and old legacy behavior retained. Windows CI required before release. Actual FPS/stuttering gain unverified; CHECK6960 repo unavailable, no donor code imported.
+
+
 ## Candidate v0.6.5 — NVIDIA original FPS settings (29 November 2026 WIB)
 - User reports official NVIDIA v2026.11.29.01 feels much better than Hybrid; actual current local F1 values/FPS unavailable. Upstream main/release 829188e969ffd2907e5867c5d9aca29bd91cb1b6 verified. No engine change or rebase requested.
 - Optional NVIDIA-only presets (FG 2x or off): Series S, Performance, RT off, water/reflections on, Thin on, known upstream streaming/copy defaults; no blind experimental barriers/constants switches, no forced MFG, no VRAM budget override. Presets explicitly confirmed, no auto application. Ultra Performance mapped 360; Series S DLAA rejected. Saved F1 file honors VICTORY_HOME only for detected current NVIDIA script contract. Copy current F1 settings uses allowlisted keys; not actual runtime telemetry. Existing settings backups, cache, save and Hybrid profile retained. Hardware FPS not measured. Windows CI/self-test and release required before installation.
