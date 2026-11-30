@@ -202,6 +202,7 @@ public sealed partial class MainWindow
         BtnAsync(files,"Inspect runtime & benchmark log",InspectRuntimeLog);
         BtnAsync(files,"Play & capture benchmark CSV",CaptureBenchmark);
         BtnAsync(files,"Analyze benchmark CSV",InspectFrameCsv);
+        BtnAsync(files,"Compare baseline & candidate (3+ runs)",CompareBenchmarkCsv);
         Btn(files,"Restore settings backup",RestoreSettingsBackup);
         Hint(panel,"Export copies a selected on-disk log without truncation or upload. Restore touches only victory-settings.txt. No cache, save, SDK or repository deletion.");
         return panel;
