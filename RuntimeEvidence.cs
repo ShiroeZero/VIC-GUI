@@ -96,31 +96,40 @@ public sealed partial class MainWindow
         if(File.Exists(picker.FileName))Say(await Task.Run(()=>SummarizeFrameCsv(File.ReadLines(picker.FileName))));
         else Say("No frame capture produced; check build and engine log.");
     }
-    private static string SummarizeFrameCsv(IEnumerable<string> lines)
+    private sealed record FrameStats(int Count,double DurationMs,double Rate,double Median,double P95,double P99,double Max,int Over50,int Over100);
+    private static FrameStats? ReadFrameStats(IEnumerable<string> lines,out string error)
     {
+        error="";
         var times=new List<double>();
         long expected=1;bool header=false;
         foreach(var line in lines){
-            if(!header){if(line.TrimStart('\uFEFF')!="frame,elapsed_ms,frame_ms,draws")return "Unsupported frame CSV header.";header=true;continue;}
+            if(!header){if(line.TrimStart('\uFEFF')!="frame,elapsed_ms,frame_ms,draws"){error="Unsupported frame CSV header.";return null;}header=true;continue;}
             if(string.IsNullOrWhiteSpace(line))continue;
             var f=line.Split(',');
             if(f.Length!=4||!long.TryParse(f[0],NumberStyles.None,CultureInfo.InvariantCulture,out long index)||index!=expected||
                 !double.TryParse(f[2],NumberStyles.Float,CultureInfo.InvariantCulture,out double ms)||!double.IsFinite(ms)||ms<=0)
-                return "Invalid or incomplete frame CSV; do not treat as a validated benchmark.";
-            if(times.Count>=2_000_000)return "Capture exceeds two million frames; analyze a smaller capture.";
+                {error="Invalid or incomplete frame CSV; do not treat as a validated benchmark.";return null;}
+            if(times.Count>=2_000_000){error="Capture exceeds two million frames; analyze a smaller capture.";return null;}
             times.Add(ms);expected++;
         }
-        if(times.Count<2)return "Not enough frame samples.";
+        if(times.Count<2){error="Not enough frame samples.";return null;}
         // First sample measures start-to-first-present, not present-to-present.
         times.RemoveAt(0);
         var total=times.Sum();
+        if(!double.IsFinite(total)||total<=0||total>TimeSpan.MaxValue.TotalMilliseconds){error="Invalid capture duration.";return null;}
         int over50=times.Count(x=>x>50),over100=times.Count(x=>x>100);
         times.Sort();
         double P(double q)=>times[Math.Clamp((int)Math.Ceiling(q*times.Count)-1,0,times.Count-1)];
+        return new(times.Count,total,1000*times.Count/total,P(.5),P(.95),P(.99),times[^1],over50,over100);
+    }
+    private static string SummarizeFrameCsv(IEnumerable<string> lines)
+    {
+        var s=ReadFrameStats(lines,out string error);
+        if(s==null)return error;
         return string.Join(Environment.NewLine,"NATIVE FRAME CAPTURE (all scenes; first sample excluded)",
-            $"Intervals: {times.Count}; duration: {TimeSpan.FromMilliseconds(total):hh\\:mm\\:ss}; application present-loop rate: {1000*times.Count/total:F2}/s",
-            $"Frame times: median {P(.5):F2} ms; p95 {P(.95):F2} ms; p99 {P(.99):F2} ms; max {times[^1]:F2} ms",
-            $"Intervals >50 ms: {over50}; >100 ms: {over100}",
+            $"Intervals: {s.Count}; duration: {TimeSpan.FromMilliseconds(s.DurationMs):hh\\:mm\\:ss}; application present-loop rate: {s.Rate:F2}/s",
+            $"Frame times: median {s.Median:F2} ms; p95 {s.P95:F2} ms; p99 {s.P99:F2} ms; max {s.Max:F2} ms",
+            $"Intervals >50 ms: {s.Over50}; >100 ms: {s.Over100}",
             "Includes menus/loading/pauses. No displayed FG FPS or latency inferred; compare matched captures and use PresentMon for display cadence.");
     }
     private async Task InspectFrameCsv()
@@ -130,6 +139,56 @@ public sealed partial class MainWindow
         string report=await Task.Run(()=>SummarizeFrameCsv(File.ReadLines(picker.FileName)));
         ShowPage("Logs");Say(report);
     }
+    private static string CompareCaptures(IReadOnlyList<FrameStats> baseline,IReadOnlyList<FrameStats> candidate)
+    {
+        if(baseline.Count<3||candidate.Count<3)return "At least three baseline and three candidate captures are required.";
+        if(baseline.Concat(candidate).Any(s=>s.DurationMs<60_000))return "Every capture must contain at least 60 seconds of measured intervals.";
+        static double Med(IEnumerable<double> input){
+            var a=input.OrderBy(v=>v).ToArray();
+            return (a[(a.Length-1)/2]+a[a.Length/2])/2;
+        }
+        static double Change(double b,double c)=>100*(c/b-1);
+        double bRate=Med(baseline.Select(s=>s.Rate)),cRate=Med(candidate.Select(s=>s.Rate));
+        double rate=Change(bRate,cRate),p95=Change(Med(baseline.Select(s=>s.P95)),Med(candidate.Select(s=>s.P95))),
+            p99=Change(Med(baseline.Select(s=>s.P99)),Med(candidate.Select(s=>s.P99)));
+        double bNoise=100*(baseline.Max(s=>s.Rate)-baseline.Min(s=>s.Rate))/bRate;
+        double cNoise=100*(candidate.Max(s=>s.Rate)-candidate.Min(s=>s.Rate))/cRate;
+        double bStall=Med(baseline.Select(s=>60_000*s.Over50/s.DurationMs)),cStall=Med(candidate.Select(s=>60_000*s.Over50/s.DurationMs));
+        bool regression=rate< -3||p95>5||p99>5;
+        bool noisy=Math.Max(bNoise,cNoise)>3;
+        return string.Join(Environment.NewLine,"COMPARISON — application present intervals only",
+            $"Runs: baseline {baseline.Count}; candidate {candidate.Count}",
+            $"Median present-loop rate: {bRate:F2}/s → {cRate:F2}/s ({rate:+0.0;-0.0;0.0}%)",
+            $"Median run p95 change: {p95:+0.0;-0.0;0.0}%; p99 change: {p99:+0.0;-0.0;0.0}%",
+            $"Median >50ms intervals/min: {bStall:F2} → {cStall:F2}",
+            $"Across-run rate spread: baseline {bNoise:F1}%; candidate {cNoise:F1}%",
+            noisy?"Rate variation exceeds 3%; repeat matched captures.":regression?"Numerical regression threshold exceeded.":"Numerical thresholds not exceeded in these files.",
+            "NOT a release pass. Confirm same route, settings, driver, cache condition, power mode and build identity; evaluate visual correctness, OOM, crashes, accepted presents and actual display cadence separately.");
+    }
+    private async Task CompareBenchmarkCsv()
+    {
+        string[]? Pick(string title){
+            var p=new OpenFileDialog{Title=title,Filter="Frame CSV (*.csv)|*.csv",Multiselect=true};
+            return p.ShowDialog()==true?p.FileNames:null;
+        }
+        var baseline=Pick("Select at least three baseline captures");if(baseline==null)return;
+        var candidate=Pick("Select at least three candidate captures");if(candidate==null)return;
+        if(baseline.Concat(candidate).Distinct(StringComparer.OrdinalIgnoreCase).Count()!=baseline.Length+candidate.Length)
+            throw new InvalidOperationException("Select different capture files for every run.");
+        var report=await Task.Run(()=>{
+            List<FrameStats> Read(string[] paths){
+                var stats=new List<FrameStats>();
+                foreach(string path in paths){
+                    var s=ReadFrameStats(File.ReadLines(path),out string error);
+                    if(s==null)throw new InvalidDataException(Path.GetFileName(path)+": "+error);
+                    stats.Add(s);
+                }
+                return stats;
+            }
+            return CompareCaptures(Read(baseline),Read(candidate));
+        });
+        ShowPage("Logs");Say(report);
+    }
     private static bool RuntimeReportSelfTest()
     {
         const string a="HYBRID_SAMPLE v=1 world=1 frames=20 elapsed_ms=1000 base_fps=20 requested_console=series-s console=series-s requested_dlss=quality dlss=performance scene=1280x720 output=1920x1080 fg=dlss fg_last=2 gpu_pressure=1";
@@ -137,6 +196,10 @@ public sealed partial class MainWindow
         var frameReport=SummarizeFrameCsv(new[]{"frame,elapsed_ms,frame_ms,draws","1,12,12,3","2,32,20,3","3,112,80,3"});
         if(!frameReport.Contains("Intervals: 2")||!frameReport.Contains("Intervals >50 ms: 1; >100 ms: 0")||
             !SummarizeFrameCsv(new[]{"frame,elapsed_ms,frame_ms,draws","2,12,12,3"}).Contains("Invalid"))return false;
+        var baseStats=new FrameStats(3000,60_000,50,20,30,40,100,30,0);
+        var slower=baseStats with { Rate=45,P95=36 };
+        if(!CompareCaptures(new[]{baseStats,baseStats,baseStats},new[]{slower,slower,slower}).Contains("regression threshold")||
+            !CompareCaptures(new[]{baseStats},new[]{slower}).Contains("At least three"))return false;
         var sample=ParseRuntimeSample(a);
         if(sample==null||sample.Frames!=20||sample.FgLast!=2||!sample.Pressure||sample.Accepted!=null)return false;
         if(ParseRuntimeSample(a+" accepted=18 status=1 failed=1")?.Accepted!=18||
