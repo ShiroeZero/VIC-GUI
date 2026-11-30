@@ -153,7 +153,7 @@ public sealed partial class MainWindow
             p99=Change(Med(baseline.Select(s=>s.P99)),Med(candidate.Select(s=>s.P99)));
         double bNoise=100*(baseline.Max(s=>s.Rate)-baseline.Min(s=>s.Rate))/bRate;
         double cNoise=100*(candidate.Max(s=>s.Rate)-candidate.Min(s=>s.Rate))/cRate;
-        double bStall=Med(baseline.Select(s=>60_000*s.Over50/s.DurationMs)),cStall=Med(candidate.Select(s=>60_000*s.Over50/s.DurationMs));
+        double bStall=Med(baseline.Select(s=>60_000.0*s.Over50/s.DurationMs)),cStall=Med(candidate.Select(s=>60_000.0*s.Over50/s.DurationMs));
         bool regression=rate< -3||p95>5||p99>5;
         bool noisy=Math.Max(bNoise,cNoise)>3;
         return string.Join(Environment.NewLine,"COMPARISON — application present intervals only",
