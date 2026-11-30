@@ -1,3 +1,7 @@
+# Repeated benchmark comparison
+
+Maintenance now compares at least three distinct baseline and three candidate CSV files (each >=60 s), median per-run application present-loop rate, p95/p99, normalized >50 ms count and between-run rate spread. Flags rate loss >3%, p95/p99 rise >5%, or rate variation >3%. Numerical-only comparison, not a release pass; settings/route/cache/build identity must be checked externally and GPU correctness, accepted/displayed presents and long-run stability separately. Synthetic test verifies regression and minimum runs. No capture deletion or automatic launch changes.
+
 # Runtime evidence follow-up — 30 Nov 2026
 
 Companion Hybrid sample now includes accepted/status/failed presentation outcomes. GUI validates counter partition and reports accepted rate separately from application present-loop rate, including coverage; old logs remain supported and unavailable outcomes are labelled. CSV intervals include unsuccessful application presents and are not display FPS. Self-test extends malformed counters and older logs. Candidate CI previously passed at a573dc9; current head requires fresh CI before merge/release.
