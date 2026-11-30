@@ -177,7 +177,10 @@ public sealed partial class MainWindow
         return items.Where(x=>!overlap.Contains(x.Path)).OrderBy(x=>x.Kind).ThenBy(x=>x.Path).ToList();
     }
     private static string CleanupAmount(long bytes)=>bytes>=1073741824L?$"{bytes/1073741824d:N2} GiB":$"{bytes/1048576d:N2} MiB";
-    private async Task CleanGeneratedData()
+    private Task MasterCleanup()=>CleanGeneratedData(true);
+    private Task CleanGeneratedData()=>CleanGeneratedData(false);
+    private static bool MasterIncludes(CleanupItem item)=>!item.Kind.Contains("IRREVERSIBLE",StringComparison.Ordinal);
+    private async Task CleanGeneratedData(bool master)
     {
         if(store.Profiles.Any(GameRunning)||launcherChecking||closingForUpdate)
             throw new InvalidOperationException("Close every engine/game/build and finish launcher updates first.");
@@ -195,16 +198,17 @@ public sealed partial class MainWindow
         if(items.Count==0){
             MessageBox.Show("No eligible generated files found.\n"+string.Join("\n",notes),"Clean generated data");return;
         }
-        var dialog=new Window{Owner=this,Title="Clean generated data — review before deleting",Width=780,Height=590,MinWidth=570,MinHeight=420,WindowStartupLocation=WindowStartupLocation.CenterOwner};
+        var dialog=new Window{Owner=this,Title=master?"Master cleanup — confirm all generated data":"Clean generated data — review before deleting",Width=780,Height=590,MinWidth=570,MinHeight=420,WindowStartupLocation=WindowStartupLocation.CenterOwner};
         var root=new DockPanel{Margin=new Thickness(18)};dialog.Content=root;
-        var header=new TextBlock{Text="Choose files to permanently delete. Default: cache and logs. Optional: builds, settings and title data including saves. Source, game files, SDKs and launcher profiles are retained. Cache deletion may cause stutter while it rebuilds.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,12)};
+        var header=new TextBlock{Text=master?"All detected cache, logs, build outputs and saved engine settings will be deleted. Saves, game files, SDKs, source and launcher profiles are retained. Build outputs include the engine executable: rebuilding is required. Shaders may need to compile again. Review the paths, then confirm once.":"Choose files to permanently delete. Default: cache and logs. Optional: builds, settings and title data including saves. Source, game files, SDKs and launcher profiles are retained. Cache deletion may cause stutter while it rebuilds.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,12)};
         DockPanel.SetDock(header,Dock.Top);root.Children.Add(header);
         var footer=new StackPanel();DockPanel.SetDock(footer,Dock.Bottom);root.Children.Add(footer);
         var total=new TextBlock{Margin=new Thickness(0,8,0,8)};footer.Children.Add(total);
         var buttons=new WrapPanel();footer.Children.Add(buttons);
         var allSafe=new Button{Content="Select cache & logs",Padding=new Thickness(10,6,10,6),Margin=new Thickness(0,0,8,0)};buttons.Children.Add(allSafe);
         var clear=new Button{Content="Clear selection",Padding=new Thickness(10,6,10,6),Margin=new Thickness(0,0,8,0)};buttons.Children.Add(clear);
-        var delete=new Button{Content="Delete selected",Padding=new Thickness(10,6,10,6),Margin=new Thickness(0,0,8,0)};buttons.Children.Add(delete);
+        if(master){allSafe.Visibility=Visibility.Collapsed;clear.Visibility=Visibility.Collapsed;}
+        var delete=new Button{Content=master?"Confirm master cleanup":"Delete selected",Padding=new Thickness(10,6,10,6),Margin=new Thickness(0,0,8,0)};buttons.Children.Add(delete);
         var cancel=new Button{Content="Cancel",IsCancel=true,Padding=new Thickness(10,6,10,6)};buttons.Children.Add(cancel);
         var body=new StackPanel();root.Children.Add(new ScrollViewer{Content=body,VerticalScrollBarVisibility=ScrollBarVisibility.Auto});
         var checks=new List<(CheckBox Box,CleanupPreview Preview)>();
@@ -214,7 +218,7 @@ public sealed partial class MainWindow
             delete.IsEnabled=selected.Length>0;
         }
         foreach(var item in items){
-            var box=new CheckBox{IsChecked=item.Item.DefaultSelected,Margin=new Thickness(0,0,0,10),
+            var box=new CheckBox{IsChecked=master?MasterIncludes(item.Item):item.Item.DefaultSelected,IsEnabled=!master,Margin=new Thickness(0,0,0,10),
                 Content=new TextBlock{Text=item.Item.Kind+" — "+CleanupAmount(item.Bytes)+"\n"+item.Item.Path,TextWrapping=TextWrapping.Wrap}};
             body.Children.Add(box);checks.Add((box,item));box.Checked+=(_,_)=>Recount();box.Unchecked+=(_,_)=>Recount();
         }
@@ -225,11 +229,12 @@ public sealed partial class MainWindow
         delete.Click+=(_,_)=>{
             var selected=checks.Where(x=>x.Box.IsChecked==true).Select(x=>x.Preview.Item).ToArray();
             if(selected.Length==0)return;
-            if(MessageBox.Show(dialog,"Permanently delete these "+selected.Length+" targets?\n\n"+string.Join("\n",selected.Select(x=>x.Kind+": "+x.Path))+"\n\nThis cannot be undone.","Confirm cleanup",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)return;
+            if(!master&&MessageBox.Show(dialog,"Permanently delete these "+selected.Length+" targets?\n\n"+string.Join("\n",selected.Select(x=>x.Kind+": "+x.Path))+"\n\nThis cannot be undone.","Confirm cleanup",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)return;
             if(selected.Any(x=>x.Kind.Contains("IRREVERSIBLE",StringComparison.Ordinal))&&
                MessageBox.Show(dialog,"Selected persistent data may include your game saves. Delete those saves as well?","Confirm save deletion",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)return;
             dialog.DialogResult=true;
         };
+        if(master)body.Children.Add(new TextBlock{Text="Master cleanup preserves persistent title data. To deliberately erase saves, use Advanced cleanup.",TextWrapping=TextWrapping.Wrap});
         Recount();
         if(dialog.ShowDialog()!=true)return;
         if(store.Profiles.Any(GameRunning))throw new InvalidOperationException("An engine/game/build started; cleanup cancelled.");
@@ -266,6 +271,11 @@ public sealed partial class MainWindow
         var save=Path.Combine(data,"save.bin");File.WriteAllText(save,"keep");
         File.WriteAllBytes(Path.Combine(cache,"shader.bin"),new byte[37]);
         if(CleanupSize(cache)!=37||!InsideCleanup(save,data)||InsideCleanup(data,cache)||!CleanupOverlap(data,save))return false;
+        if(!MasterIncludes(new CleanupItem(cache,"Engine cache",true,true))||
+           !MasterIncludes(new CleanupItem(cache,"Build output",false,true))||
+           !MasterIncludes(new CleanupItem(cache,"F1 settings backup",false,false))||
+           MasterIncludes(new CleanupItem(data,"Persistent title data / saves — IRREVERSIBLE",false,true))||
+           MasterIncludes(new CleanupItem(data,"Configured cache / Persistent title data — IRREVERSIBLE",false,true)))return false;
         DeleteCleanupItem(new CleanupItem(cache,"cache",true,true));
         if(Directory.Exists(cache)||File.ReadAllText(save)!="keep")return false;
         try{CheckCleanupPath(Path.GetPathRoot(root)!);return false;}catch(IOException){}

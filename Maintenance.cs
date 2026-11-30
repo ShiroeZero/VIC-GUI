@@ -201,8 +201,9 @@ public sealed partial class MainWindow
         Hint(panel,"Export copies a selected on-disk log without truncation or upload. Restore touches only victory-settings.txt. No cache, save, SDK or repository deletion.");
         Section(panel,"DISK CLEANUP");
         var cleanup=new WrapPanel();panel.Children.Add(cleanup);
-        BtnAsync(cleanup,"Clean generated data",CleanGeneratedData);
-        Hint(panel,"Scan registered engines and common cache locations, review sizes, then permanently delete only selected targets. Saves and build output are optional.");
+        BtnAsync(cleanup,"MASTER CLEANUP — DELETE ALL GENERATED DATA",MasterCleanup,true);
+        BtnAsync(cleanup,"Advanced cleanup / reset saves",CleanGeneratedData);
+        Hint(panel,"Master cleanup selects all detected generated cache, logs, build outputs and settings automatically. One confirmation. Saves and important files stay protected; advanced cleanup can explicitly reset saves.");
         return panel;
     }
     private static bool MaintenanceSelfTest(string dir)
