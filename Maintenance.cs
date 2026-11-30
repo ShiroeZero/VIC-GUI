@@ -199,10 +199,15 @@ public sealed partial class MainWindow
         Btn(files,"Copy settings report",CopyNvidiaSettings);
         Btn(files,"Restore settings backup",RestoreSettingsBackup);
         Hint(panel,"Export copies a selected on-disk log without truncation or upload. Restore touches only victory-settings.txt. No cache, save, SDK or repository deletion.");
+        Section(panel,"DISK CLEANUP");
+        var cleanup=new WrapPanel();panel.Children.Add(cleanup);
+        BtnAsync(cleanup,"Clean generated data",CleanGeneratedData);
+        Hint(panel,"Scan registered engines and common cache locations, review sizes, then permanently delete only selected targets. Saves and build output are optional.");
         return panel;
     }
     private static bool MaintenanceSelfTest(string dir)
     {
+        if(!CleanupSelfTest(dir))return false;
         var file=Path.Combine(dir,"profile-removal-sentinel");File.WriteAllText(file,"keep");
         var a=new Profile{Repository=dir};var b=new Profile{Repository=dir+"-other"};
         var st=new Store{Profiles=new(){a,b}};
