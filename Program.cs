@@ -152,11 +152,12 @@ public sealed partial class MainWindow : Window
         Field(install,"Repository folder",repo,()=>{var d=new OpenFolderDialog{Title="Select existing VIctory clone"};if(d.ShowDialog()==true)repo.Text=d.FolderName;});
         Field(install,"Game executable",game,()=>{var d=new OpenFileDialog{Filter="Executable (*.exe)|*.exe"};if(d.ShowDialog()==true)game.Text=d.FileName;});
         var setupActions=new WrapPanel();install.Children.Add(setupActions);
+        Btn(setupActions,"Use primary NVIDIA engine",UsePrimaryNvidia);
         Btn(setupActions,"Auto detect",()=>{var p=Detect();if(p.Repository.Length>0)repo.Text=p.Repository;if(p.Game.Length>0)game.Text=p.Game;PersistCurrent();ReadSettings(Active());LoadGraphics(Active());RefreshDashboard();});
         Btn(setupActions,"Choose banner image",()=>{var d=new OpenFileDialog{Filter="Images (*.png;*.jpg;*.jpeg)|*.png;*.jpg;*.jpeg"};if(d.ShowDialog()==true){Active().Artwork=d.FileName;SaveStore();RefreshDashboard();}});
         Btn(setupActions,"Reset banner",()=>{Active().Artwork="";SaveStore();RefreshDashboard();});
         Btn(setupActions,"Open repository",()=>OpenDir(RequireRepo(Active())));
-        var setupAdvanced=new StackPanel();install.Children.Add(Fold("Advanced installation / legacy migration",setupAdvanced));
+        var setupAdvanced=new StackPanel();install.Children.Add(Fold("Experimental Hybrid / legacy migration",setupAdvanced));
         BtnAsync(setupAdvanced,"Migrate existing Hybrid (keep cache)",MigrateHybrid,true);
         BtnAsync(setupAdvanced,"Install managed Hybrid",InstallHybrid);
         Btn(setupAdvanced,"Add existing Hybrid",()=>{var d=new OpenFolderDialog{Title="Select existing VIctory-Hybrid folder"};if(d.ShowDialog()==true){if(!IsHybridPath(d.FolderName))throw new InvalidOperationException("No HYBRID.md marker found.");AddHybrid(d.FolderName,Active().Game,Active().Repository);ShowPage("Home");}});
@@ -393,6 +394,14 @@ public sealed partial class MainWindow : Window
                 Environment.SetEnvironmentVariable("VICTORY_HOME",null);
                 File.Delete(fox);p.Dlss="balanced";w.ApplySettings(p);
                 if(SupportsNvidiaCurrent(r))return 25;
+                // Modern standalone script, no legacy implementation file.
+                var modern=Path.Combine(r,"scripts","play-nvidia.ps1");
+                File.WriteAllText(modern,"ultraperformance VICTORY_LEVELS_ON_DEMAND VICTORY_HEAP_SYNC_AT_SUBMIT $menuDir $WarmUsed");
+                if(NvidiaSettingsScript(r)!=modern)return 35;
+                Environment.SetEnvironmentVariable("VICTORY_HOME",isolated);
+                if(SettingsPath(p)!=Path.Combine(isolated,"victory-settings.txt"))return 36;
+                Environment.SetEnvironmentVariable("VICTORY_HOME",null);
+                File.WriteAllText(modern,"");
             }finally{Environment.SetEnvironmentVariable("VICTORY_HOME",oldHome);}
             w.repo.Text=r;w.game.Text=Path.Combine(dir,"test.exe");File.WriteAllText(w.game.Text,"");
             w.PersistCurrent();w.ShowPage("Graphics");w.ShowPage("Forks");w.ShowPage("Home");
@@ -420,8 +429,7 @@ public sealed partial class MainWindow : Window
             System.Windows.Threading.Dispatcher.PushFrame(frame);
             if(result!=0)return result;
             if(!MaintenanceSelfTest(dir))return 32;
-            File.WriteAllText(Path.Combine(r,"scripts","play-foxhound.ps1"),"ultraperformance VICTORY_LEVELS_ON_DEMAND VICTORY_HEAP_SYNC_AT_SUBMIT $menuDir $WarmUsed");
-            File.WriteAllText(Path.Combine(r,"scripts","play-nvidia.ps1"),"param([string]$Exe,[string]$Dlss,[string]$Fps,[switch]$SeriesS,[switch]$FrameGen,[int]$FrameGenX,[string]$FgType,[switch]$Preload,[switch]$WarmUsed)\nif (!$WarmUsed -or $Preload) { exit 9 }; exit 0\n");
+            File.WriteAllText(Path.Combine(r,"scripts","play-nvidia.ps1"),"# ultraperformance VICTORY_LEVELS_ON_DEMAND VICTORY_HEAP_SYNC_AT_SUBMIT $menuDir\nparam([string]$Exe,[string]$Dlss,[string]$Fps,[switch]$SeriesS,[switch]$FrameGen,[int]$FrameGenX,[string]$FgType,[switch]$Preload,[switch]$WarmUsed)\nif (!$WarmUsed -or $Preload) { exit 9 }; exit 0\n");
             var saved=File.ReadAllText(file);var warmFrame=new System.Windows.Threading.DispatcherFrame();int warmResult=29;
             w.Dispatcher.BeginInvoke(new Action(async()=>{
                 try{await w.Play(false,true);warmResult=File.ReadAllText(file)==saved?0:30;}
@@ -461,15 +469,40 @@ public sealed partial class MainWindow : Window
     // The newer NVIDIA launcher recognizes Ultra Performance and uses
     // VICTORY_HOME for saved menu settings. Detect the script contract, not
     // the profile's display name; compatible new Hybrid has the same options.
-    private static bool SupportsNvidiaCurrent(string dir)
+    private static string? NvidiaSettingsScript(string dir)
     {
-        if(string.IsNullOrWhiteSpace(dir))return false;
+        if(string.IsNullOrWhiteSpace(dir))return null;
         try{
-            var script=Path.Combine(dir,"scripts","play-foxhound.ps1");
-            if(!File.Exists(script))return false;
-            var text=File.ReadAllText(script);
-            return text.Contains("ultraperformance",StringComparison.Ordinal)&&text.Contains("VICTORY_LEVELS_ON_DEMAND",StringComparison.Ordinal)&&text.Contains("VICTORY_HEAP_SYNC_AT_SUBMIT",StringComparison.Ordinal)&&text.Contains("$menuDir",StringComparison.Ordinal);
-        }catch(IOException){return false;}catch(UnauthorizedAccessException){return false;}
+            // v2026.11.30.02 renamed the full implementation to play-nvidia.
+            // Older releases used that name for a wrapper around play-foxhound.
+            foreach(var file in new[]{"play-nvidia.ps1","play-foxhound.ps1"}){
+                var script=Path.Combine(dir,"scripts",file);
+                if(!File.Exists(script))continue;
+                var text=File.ReadAllText(script);
+                if(text.Contains("ultraperformance",StringComparison.Ordinal)&&text.Contains("VICTORY_LEVELS_ON_DEMAND",StringComparison.Ordinal)&&text.Contains("VICTORY_HEAP_SYNC_AT_SUBMIT",StringComparison.Ordinal)&&text.Contains("$menuDir",StringComparison.Ordinal))return script;
+            }
+        }catch(IOException){}catch(UnauthorizedAccessException){}
+        return null;
+    }
+    private static bool SupportsNvidiaCurrent(string dir)=>NvidiaSettingsScript(dir)!=null;
+
+    // Explicit choice only: preserve every existing profile and engine folder.
+    private void UsePrimaryNvidia()
+    {
+        PersistCurrent();
+        var currentGame=Active().Game;
+        var detected=Detect();
+        var folder=new OpenFolderDialog{Title="Select your existing VIctory-NVIDIA installation"};
+        if(!string.IsNullOrWhiteSpace(detected.Repository))folder.InitialDirectory=detected.Repository;
+        if(folder.ShowDialog()!=true)return;
+        var dir=Path.GetFullPath(folder.FolderName);
+        if(IsHybridPath(dir)||!SupportsNvidiaCurrent(dir)||!File.Exists(Path.Combine(dir,"scripts","play-nvidia.ps1")))
+            throw new InvalidOperationException("Select an existing compatible NVIDIA engine folder, not Hybrid.");
+        var existing=store.Profiles.FindIndex(p=>!string.IsNullOrWhiteSpace(p.Repository)&&string.Equals(Path.GetFullPath(p.Repository),dir,StringComparison.OrdinalIgnoreCase));
+        if(existing>=0){RefreshProfiles(existing);ShowPage("Home");return;}
+        var p=new Profile{Name="VIctory-NVIDIA (primary)",Repository=dir,Game=string.IsNullOrWhiteSpace(currentGame)?detected.Game:currentGame,AutoUpdate=false};
+        store.Profiles.Add(p);RefreshProfiles(store.Profiles.Count-1);ShowPage("Home");
+        Say("Primary NVIDIA profile added. Existing files and profiles retained; automatic source updates are off for this new profile.");
     }
     private static string SettingsPath(Profile p)
     {
@@ -742,7 +775,8 @@ public sealed partial class MainWindow : Window
         if(p.BuildPending)throw new InvalidOperationException("Updated source has not built successfully. Use Update & Build or Build only before playing.");
         if(GameRunning(p))throw new InvalidOperationException("A VIctory/game process is already running.");
         if(warmUsed){
-            if(!SupportsNvidiaCurrent(dir)||!File.ReadAllText(Path.Combine(dir,"scripts","play-foxhound.ps1")).Contains("$WarmUsed",StringComparison.Ordinal))throw new InvalidOperationException("This engine does not support Warm Used Pipelines.");
+            var implementation=NvidiaSettingsScript(dir);
+            if(implementation==null||!File.ReadAllText(implementation).Contains("$WarmUsed",StringComparison.Ordinal))throw new InvalidOperationException("This engine does not support Warm Used Pipelines.");
             if(!File.Exists(Path.Combine(dir,"target","release","victory.exe")))throw new InvalidOperationException("Build the engine first.");
         }else{
             if(SupportsNvidiaCurrent(dir)&&File.Exists(SettingsPath(p))){ReadSettings(p);LoadGraphics(p);}else ApplySettings(p);
