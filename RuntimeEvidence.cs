@@ -10,7 +10,7 @@ using Microsoft.Win32;
 namespace VicGui;
 public sealed partial class MainWindow
 {
-    private sealed record RuntimeSample(long Frames,long ElapsedMs,string RequestedConsole,string Console,string RequestedDlss,string Dlss,string Scene,string Output,string Fg,int FgLast,bool Pressure);
+    private sealed record RuntimeSample(long Frames,long ElapsedMs,string RequestedConsole,string Console,string RequestedDlss,string Dlss,string Scene,string Output,string Fg,int FgLast,bool Pressure,long? Accepted,long? Status,long? Failed);
     private static RuntimeSample? ParseRuntimeSample(string line)
     {
         const string marker="HYBRID_SAMPLE v=1 ";
@@ -25,7 +25,11 @@ public sealed partial class MainWindow
         if(Get("world")!="1"||!long.TryParse(Get("frames"),NumberStyles.None,CultureInfo.InvariantCulture,out long frames)||frames<=0||
             !long.TryParse(Get("elapsed_ms"),NumberStyles.None,CultureInfo.InvariantCulture,out long elapsed)||elapsed<=0)return null;
         if(!int.TryParse(Get("fg_last"),NumberStyles.Integer,CultureInfo.InvariantCulture,out int last))last=-1;
-        return new(frames,elapsed,Get("requested_console"),Get("console"),Get("requested_dlss"),Get("dlss"),Get("scene"),Get("output"),Get("fg"),last,Get("gpu_pressure")=="1");
+        long? Counter(string key)=>long.TryParse(Get(key),NumberStyles.None,CultureInfo.InvariantCulture,out long n)&&n<=frames?n:null;
+        long? accepted=Counter("accepted"),status=Counter("status"),failed=Counter("failed");
+        if(accepted==null||status==null||failed==null||accepted.Value+status.Value+failed.Value!=frames)
+            accepted=status=failed=null;
+        return new(frames,elapsed,Get("requested_console"),Get("console"),Get("requested_dlss"),Get("dlss"),Get("scene"),Get("output"),Get("fg"),last,Get("gpu_pressure")=="1",accepted,status,failed);
     }
     private static string CompareRuntime(string requested,string observed)
     {
@@ -34,7 +38,7 @@ public sealed partial class MainWindow
     }
     private static string SummarizeRuntime(IEnumerable<string> lines)
     {
-        long frames=0,elapsed=0,pressureMs=0,samples=0;RuntimeSample? last=null;
+        long frames=0,elapsed=0,pressureMs=0,samples=0,accepted=0,status=0,failed=0,outcomeMs=0;RuntimeSample? last=null;
         double peakPrivate=0,peakWorking=0;long memorySamples=0;
         var configs=new HashSet<string>(StringComparer.Ordinal);
         foreach(string line in lines){
@@ -42,6 +46,7 @@ public sealed partial class MainWindow
             if(sample!=null){
                 frames+=sample.Frames;elapsed+=sample.ElapsedMs;samples++;
                 if(sample.Pressure)pressureMs+=sample.ElapsedMs;
+                if(sample.Accepted is long ok&&sample.Status is long st&&sample.Failed is long bad){accepted+=ok;status+=st;failed+=bad;outcomeMs+=sample.ElapsedMs;}
                 last=sample;
                 configs.Add(sample.Console+"/"+sample.Dlss+"/"+sample.Scene+"/"+sample.Output+"/"+sample.Fg);
             }
@@ -57,7 +62,8 @@ public sealed partial class MainWindow
         return string.Join(Environment.NewLine,
             "HYBRID RUNTIME REPORT — selected log only",
             $"World-marked intervals: {samples}; sampled duration: {TimeSpan.FromMilliseconds(elapsed):hh\\:mm\\:ss}",
-            $"Measured base FPS (total frames / total sampled time): {1000.0*frames/elapsed:F2}",
+            $"Application present-loop rate (includes status/failure): {1000.0*frames/elapsed:F2}/s",
+            outcomeMs>0?$"Accepted presents: {accepted} ({1000.0*accepted/outcomeMs:F2}/s), status {status}, failed {failed}; outcome coverage {100.0*outcomeMs/elapsed:F1}%":"Present outcomes unavailable in this log version",
             $"Correlated GPU/host pressure: {100.0*pressureMs/elapsed:F1}% of sampled duration",
             $"Latest console: requested {last.RequestedConsole}; observed {last.Console} ({CompareRuntime(last.RequestedConsole,last.Console)})",
             $"Latest DLSS: requested {last.RequestedDlss}; observed {last.Dlss} ({CompareRuntime(last.RequestedDlss,last.Dlss)})",
@@ -112,7 +118,7 @@ public sealed partial class MainWindow
         times.Sort();
         double P(double q)=>times[Math.Clamp((int)Math.Ceiling(q*times.Count)-1,0,times.Count-1)];
         return string.Join(Environment.NewLine,"NATIVE FRAME CAPTURE (all scenes; first sample excluded)",
-            $"Intervals: {times.Count}; duration: {TimeSpan.FromMilliseconds(total):hh\\:mm\\:ss}; base FPS: {1000*times.Count/total:F2}",
+            $"Intervals: {times.Count}; duration: {TimeSpan.FromMilliseconds(total):hh\\:mm\\:ss}; application present-loop rate: {1000*times.Count/total:F2}/s",
             $"Frame times: median {P(.5):F2} ms; p95 {P(.95):F2} ms; p99 {P(.99):F2} ms; max {times[^1]:F2} ms",
             $"Intervals >50 ms: {over50}; >100 ms: {over100}",
             "Includes menus/loading/pauses. No displayed FG FPS or latency inferred; compare matched captures and use PresentMon for display cadence.");
@@ -132,7 +138,10 @@ public sealed partial class MainWindow
         if(!frameReport.Contains("Intervals: 2")||!frameReport.Contains("Intervals >50 ms: 1; >100 ms: 0")||
             !SummarizeFrameCsv(new[]{"frame,elapsed_ms,frame_ms,draws","2,12,12,3"}).Contains("Invalid"))return false;
         var sample=ParseRuntimeSample(a);
-        if(sample==null||sample.Frames!=20||sample.FgLast!=2||!sample.Pressure)return false;
+        if(sample==null||sample.Frames!=20||sample.FgLast!=2||!sample.Pressure||sample.Accepted!=null)return false;
+        if(ParseRuntimeSample(a+" accepted=18 status=1 failed=1")?.Accepted!=18||
+           ParseRuntimeSample(a+" accepted=20 status=1 failed=0")?.Accepted!=null)return false;
+        if(!SummarizeRuntime(new[]{a+" accepted=18 status=1 failed=1"}).Contains("Accepted presents: 18"))return false;
         if(ParseRuntimeSample(a.Replace("world=1","world=0"))!=null||ParseRuntimeSample(a.Replace("elapsed_ms=1000","elapsed_ms=0"))!=null)return false;
         if(CompareRuntime("quality","performance")!="different"||CompareRuntime("off","unobserved")!="not verified")return false;
         string report=SummarizeRuntime(new[]{a,b});
