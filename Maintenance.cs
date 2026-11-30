@@ -200,6 +200,8 @@ public sealed partial class MainWindow
         Btn(files,"Export full game log",ExportGameLog);
         Btn(files,"Copy settings report",CopyNvidiaSettings);
         BtnAsync(files,"Inspect runtime & benchmark log",InspectRuntimeLog);
+        BtnAsync(files,"Play & capture benchmark CSV",CaptureBenchmark);
+        BtnAsync(files,"Analyze benchmark CSV",InspectFrameCsv);
         Btn(files,"Restore settings backup",RestoreSettingsBackup);
         Hint(panel,"Export copies a selected on-disk log without truncation or upload. Restore touches only victory-settings.txt. No cache, save, SDK or repository deletion.");
         return panel;
