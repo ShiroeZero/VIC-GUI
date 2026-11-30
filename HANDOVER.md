@@ -1,3 +1,15 @@
+# Repeated benchmark comparison
+
+Maintenance now compares at least three distinct baseline and three candidate CSV files (each >=60 s), median per-run application present-loop rate, p95/p99, normalized >50 ms count and between-run rate spread. Flags rate loss >3%, p95/p99 rise >5%, or rate variation >3%. Numerical-only comparison, not a release pass; settings/route/cache/build identity must be checked externally and GPU correctness, accepted/displayed presents and long-run stability separately. Synthetic test verifies regression and minimum runs. No capture deletion or automatic launch changes.
+
+# Runtime evidence follow-up — 30 Nov 2026
+
+Companion Hybrid sample now includes accepted/status/failed presentation outcomes. GUI validates counter partition and reports accepted rate separately from application present-loop rate, including coverage; old logs remain supported and unavailable outcomes are labelled. CSV intervals include unsuccessful application presents and are not display FPS. Self-test extends malformed counters and older logs. Candidate CI previously passed at a573dc9; current head requires fresh CI before merge/release.
+
+# v0.7.1 runtime evidence candidate — 30 Nov 2026
+
+Companion to Hybrid integrated runtime candidate. Adds supported integrated pressure option, selected-log analyzer with weighted measured base FPS, requested versus observed console/DLSS, latest SDK FG sample and memory peaks, plus Play & capture benchmark CSV and Analyze benchmark CSV. Existing frame CSV includes menus/loading; first start-to-present interval excluded in summary. No displayed FPS or latency inferred; mixed settings and scenes are not controlled benchmarks. No automatic uploads, no cache clearing, preload or settings change. Self-test covers malformed/absent log evidence and CSV summary. Requires new compatible Hybrid script for capture; Windows CI and release publication pending. GPU and long-session stability not proven.
+
 # CURRENT HANDOVER — 29 November 2026 (WIB)
 
 ## v0.7.0 candidate (29 November 2026 WIB)

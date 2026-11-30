@@ -57,6 +57,7 @@ public sealed partial class MainWindow
         Spec("Memory & recovery","VICTORY_KEEP_SHOWN","KEEP SHOWN TEXTURES","Checked compares first/last bytes; may reduce incorrect material noise.","checked","CHECKED","0","NEVER","1","SAME KIND","2","SAME DIMENSION"),
         Spec("Memory & recovery","VICTORY_SLOT_EVICT","SLOT EVICTION","Reclaim eligible cold resources.","1","ON","0","OFF"),
         Spec("Memory & recovery","VICTORY_HYBRID_ADAPTIVE_COMPILE","ADAPTIVE COMPILE (HYBRID)","Protect memory during shader compilation.","1","ON","0","OFF"),
+        Spec("Memory & recovery","VICTORY_HYBRID_INTEGRATED_PRESSURE","INTEGRATED PRESSURE (HYBRID)","Coordinates optional catch-up and compile admission when host RAM and GPU budgets are tight.","1","ON","0","OFF"),
         Spec("Memory & recovery","VICTORY_HYBRID_VRAM_GUARD","VRAM GUARD (HYBRID)","Restrict new streamed texture growth; requires compatible engine source.","1","ON","0","OFF"),
     };
     private void Hint(Panel p,string message)=>p.Children.Add(new TextBlock{Text=message,TextWrapping=TextWrapping.Wrap,Foreground=B("#A9B3C4"),Margin=new Thickness(0,4,0,10),FontSize=12});
@@ -97,6 +98,7 @@ public sealed partial class MainWindow
             var combo=f1Controls[spec.Key];
             bool supported=compatible;
             if(spec.Key=="VICTORY_HYBRID_ADAPTIVE_COMPILE")supported=compatible&&IsHybridPath(p.Repository)&&SourceHas(p.Repository,"crates/victory-gpu/src/compilemem.rs",spec.Key);
+            if(spec.Key=="VICTORY_HYBRID_INTEGRATED_PRESSURE")supported=compatible&&IsHybridPath(p.Repository)&&SourceHas(p.Repository,"crates/victory-gpu/src/residency.rs",spec.Key);
             if(spec.Key=="VICTORY_HYBRID_VRAM_GUARD")supported=compatible&&IsHybridPath(p.Repository)&&SourceHas(p.Repository,"crates/victory-gpu/src/resource.rs",spec.Key);
             ((FrameworkElement)combo.Parent).Visibility=supported?Visibility.Visible:Visibility.Collapsed;
             var options=new List<F1Choice>{new("Launcher default (no override)",null)};
@@ -197,12 +199,17 @@ public sealed partial class MainWindow
         Btn(files,"Open data",()=>{RequireRepo(Active());OpenDir(DataDirectory(Active()));});
         Btn(files,"Export full game log",ExportGameLog);
         Btn(files,"Copy settings report",CopyNvidiaSettings);
+        BtnAsync(files,"Inspect runtime & benchmark log",InspectRuntimeLog);
+        BtnAsync(files,"Play & capture benchmark CSV",CaptureBenchmark);
+        BtnAsync(files,"Analyze benchmark CSV",InspectFrameCsv);
+        BtnAsync(files,"Compare baseline & candidate (3+ runs)",CompareBenchmarkCsv);
         Btn(files,"Restore settings backup",RestoreSettingsBackup);
         Hint(panel,"Export copies a selected on-disk log without truncation or upload. Restore touches only victory-settings.txt. No cache, save, SDK or repository deletion.");
         return panel;
     }
     private static bool MaintenanceSelfTest(string dir)
     {
+        if(!RuntimeReportSelfTest())return false;
         var file=Path.Combine(dir,"profile-removal-sentinel");File.WriteAllText(file,"keep");
         var a=new Profile{Repository=dir};var b=new Profile{Repository=dir+"-other"};
         var st=new Store{Profiles=new(){a,b}};

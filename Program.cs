@@ -735,7 +735,7 @@ public sealed partial class MainWindow : Window
         catch(Exception ex){status.Text="Operation failed";Error(ex);}
         finally{busy=false;foreach(var c in locked)c.IsEnabled=true;}
     }
-    private async Task Play(bool preload,bool warmUsed=false)
+    private async Task Play(bool preload,bool warmUsed=false,string? benchmarkCsv=null)
     {
         var p=Active();var dir=RequireRepo(p);var script=RequireScript(p);
         if(!File.Exists(p.Game)||!string.Equals(Path.GetExtension(p.Game),".exe",StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException("Select a valid game executable.");
@@ -755,6 +755,7 @@ public sealed partial class MainWindow : Window
         if(p.Fg!="0")psArgs.AddRange(new[]{"-FrameGen","-FrameGenX",p.Fg,"-FgType","dlss"}); // current saved F1 type overrides this default
         if(warmUsed)psArgs.Add("-WarmUsed");else if(preload)psArgs.Add("-Preload");
         var command="$ErrorActionPreference='Continue'; $global:LASTEXITCODE=0; & "+string.Join(" ",psArgs)+"; $ok=$?; $code=$LASTEXITCODE; if ($code -ne 0) { exit $code }; if (-not $ok) { exit 1 }; exit 0";
+        if(benchmarkCsv!=null)command="$env:VICTORY_BENCH_CSV="+Q(Path.GetFullPath(benchmarkCsv))+"; "+command;
         var encoded=Convert.ToBase64String(Encoding.Unicode.GetBytes(command));
         status.Text=warmUsed?"Warming recorded pipelines...":"Game running";try{await Must("powershell.exe",new[]{"-NoProfile","-ExecutionPolicy","Bypass","-EncodedCommand",encoded},dir);Say(warmUsed?"Warm Used Pipelines finished.":"Game exited.");if(warmUsed)status.Text="Warm Used completed — ready to play";}
         finally{ReadSettings(p);LoadGraphics(p);SaveStore();}
