@@ -76,10 +76,61 @@ public sealed partial class MainWindow
         var report=await Task.Run(()=>SummarizeRuntime(File.ReadLines(path)));
         ShowPage("Logs");Say(report);
     }
+    private async Task CaptureBenchmark()
+    {
+        var profile=Active();var root=RequireRepo(profile);
+        if(!IsHybridPath(root)||!SourceHas(root,"scripts/play-foxhound.ps1","'VICTORY_BENCH_CSV'"))
+            throw new InvalidOperationException("Update and build a compatible Hybrid engine first.");
+        var picker=new SaveFileDialog{Title="Save a new native frame capture",Filter="Frame CSV (*.csv)|*.csv",FileName="hybrid-frames-"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+".csv",OverwritePrompt=true};
+        if(picker.ShowDialog()!=true)return;
+        if(File.Exists(picker.FileName))throw new InvalidOperationException("Choose a new CSV file; existing captures are never overwritten.");
+        ShowPage("Logs");
+        Say("Benchmark capture: play your comparison route, then exit normally. Existing graphics settings and caches are retained.");
+        await Play(false,false,picker.FileName);
+        if(File.Exists(picker.FileName))Say(await Task.Run(()=>SummarizeFrameCsv(File.ReadLines(picker.FileName))));
+        else Say("No frame capture produced; check build and engine log.");
+    }
+    private static string SummarizeFrameCsv(IEnumerable<string> lines)
+    {
+        var times=new List<double>();
+        long expected=1;bool header=false;
+        foreach(var line in lines){
+            if(!header){if(line.TrimStart('\uFEFF')!="frame,elapsed_ms,frame_ms,draws")return "Unsupported frame CSV header.";header=true;continue;}
+            if(string.IsNullOrWhiteSpace(line))continue;
+            var f=line.Split(',');
+            if(f.Length!=4||!long.TryParse(f[0],NumberStyles.None,CultureInfo.InvariantCulture,out long index)||index!=expected||
+                !double.TryParse(f[2],NumberStyles.Float,CultureInfo.InvariantCulture,out double ms)||!double.IsFinite(ms)||ms<=0)
+                return "Invalid or incomplete frame CSV; do not treat as a validated benchmark.";
+            if(times.Count>=2_000_000)return "Capture exceeds two million frames; analyze a smaller capture.";
+            times.Add(ms);expected++;
+        }
+        if(times.Count<2)return "Not enough frame samples.";
+        // First sample measures start-to-first-present, not present-to-present.
+        times.RemoveAt(0);
+        var total=times.Sum();
+        int over50=times.Count(x=>x>50),over100=times.Count(x=>x>100);
+        times.Sort();
+        double P(double q)=>times[Math.Clamp((int)Math.Ceiling(q*times.Count)-1,0,times.Count-1)];
+        return string.Join(Environment.NewLine,"NATIVE FRAME CAPTURE (all scenes; first sample excluded)",
+            $"Intervals: {times.Count}; duration: {TimeSpan.FromMilliseconds(total):hh\\:mm\\:ss}; base FPS: {1000*times.Count/total:F2}",
+            $"Frame times: median {P(.5):F2} ms; p95 {P(.95):F2} ms; p99 {P(.99):F2} ms; max {times[^1]:F2} ms",
+            $"Intervals >50 ms: {over50}; >100 ms: {over100}",
+            "Includes menus/loading/pauses. No displayed FG FPS or latency inferred; compare matched captures and use PresentMon for display cadence.");
+    }
+    private async Task InspectFrameCsv()
+    {
+        var picker=new OpenFileDialog{Title="Choose a native frame CSV",Filter="Frame CSV (*.csv)|*.csv"};
+        if(picker.ShowDialog()!=true)return;
+        string report=await Task.Run(()=>SummarizeFrameCsv(File.ReadLines(picker.FileName)));
+        ShowPage("Logs");Say(report);
+    }
     private static bool RuntimeReportSelfTest()
     {
         const string a="HYBRID_SAMPLE v=1 world=1 frames=20 elapsed_ms=1000 base_fps=20 requested_console=series-s console=series-s requested_dlss=quality dlss=performance scene=1280x720 output=1920x1080 fg=dlss fg_last=2 gpu_pressure=1";
         const string b="HYBRID_SAMPLE v=1 world=1 frames=60 elapsed_ms=2000 base_fps=30 requested_console=series-s console=series-s requested_dlss=quality dlss=unobserved scene=0x0 output=0x0 fg=fsr fg_last=-1 gpu_pressure=0";
+        var frameReport=SummarizeFrameCsv(new[]{"frame,elapsed_ms,frame_ms,draws","1,12,12,3","2,32,20,3","3,112,80,3"});
+        if(!frameReport.Contains("Intervals: 2")||!frameReport.Contains("Intervals >50 ms: 1; >100 ms: 0")||
+            !SummarizeFrameCsv(new[]{"frame,elapsed_ms,frame_ms,draws","2,12,12,3"}).Contains("Invalid"))return false;
         var sample=ParseRuntimeSample(a);
         if(sample==null||sample.Frames!=20||sample.FgLast!=2||!sample.Pressure)return false;
         if(ParseRuntimeSample(a.Replace("world=1","world=0"))!=null||ParseRuntimeSample(a.Replace("elapsed_ms=1000","elapsed_ms=0"))!=null)return false;
