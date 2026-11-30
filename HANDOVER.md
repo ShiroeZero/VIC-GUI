@@ -1,3 +1,7 @@
+# v0.7.1 runtime evidence candidate — 30 Nov 2026
+
+Companion to Hybrid integrated runtime candidate. Adds supported integrated pressure option, selected-log analyzer with weighted measured base FPS, requested versus observed console/DLSS, latest SDK FG sample and memory peaks, plus Play & capture benchmark CSV and Analyze benchmark CSV. Existing frame CSV includes menus/loading; first start-to-present interval excluded in summary. No displayed FPS or latency inferred; mixed settings and scenes are not controlled benchmarks. No automatic uploads, no cache clearing, preload or settings change. Self-test covers malformed/absent log evidence and CSV summary. Requires new compatible Hybrid script for capture; Windows CI and release publication pending. GPU and long-session stability not proven.
+
 # CURRENT HANDOVER — 29 November 2026 (WIB)
 
 ## v0.7.0 candidate (29 November 2026 WIB)
