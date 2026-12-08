@@ -78,7 +78,7 @@ jobs:
           $exe = 'release/VIC-GUI.exe'
           if (!(Test-Path $exe)) { throw 'Missing validated executable' }
           (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant() | Set-Content 'release/VIC-GUI.exe.sha256' -Encoding ascii
-          gh release create $tag $exe 'release/VIC-GUI.exe.sha256' --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --draft --title "VIC-GUI $tag" --notes "Validated standalone Windows launcher. Includes automatic release checks and verified in-place updates."
+          gh release create $tag $exe 'release/VIC-GUI.exe.sha256' --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --draft --title "VIC-GUI $tag" --notes "Validated standalone Windows launcher. Includes manual-only launcher release checks and verified in-place updates."
           if ($LASTEXITCODE -ne 0) { throw 'Release creation failed' }
           gh release edit $tag --repo $env:GITHUB_REPOSITORY --draft=false
           if ($LASTEXITCODE -ne 0) { throw 'Release publication failed' }

@@ -212,13 +212,13 @@ public sealed partial class MainWindow : Window
         RefreshProfiles(Math.Clamp(store.Selected,0,store.Profiles.Count-1));ShowPage("Home");
         if(testStateDir==null)
         {
-            updateTimer.Tick+=async(_,_)=>{await CheckLauncherUpdate(false);if(!closingForUpdate)await AutoTick();};
-            Loaded+=async(_,_)=>{updateTimer.Start();_ = LoadHardware();await CheckLauncherUpdate(false);if(!closingForUpdate)await AutoTick();};
+            updateTimer.Tick+=async(_,_)=>{if(!closingForUpdate)await AutoTick();};
+            Loaded+=async(_,_)=>{updateTimer.Start();_ = LoadHardware();if(!closingForUpdate)await AutoTick();};
         }
     }
     private async Task CheckLauncherUpdate(bool manual)
     {
-        if(launcherChecking||busy||closingForUpdate||current<0)return;
+        if(!manual||launcherChecking||busy||closingForUpdate||current<0)return;
         if(!manual&&(page=="Forks"||page=="Graphics"||GameRunning(Active())))return;
         launcherChecking=true;
         bool ownBusy=false;
