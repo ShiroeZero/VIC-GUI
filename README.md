@@ -62,3 +62,6 @@ Maintenance > Clean generated data previews eligible paths and estimated logical
 
 ## v0.7.2 — one-button master cleanup
 Maintenance > MASTER CLEANUP — DELETE ALL GENERATED DATA automatically selects every eligible non-persistent target from the existing all-profile scan (including build outputs, engine settings and backups). The single review dialog confirms permanent deletion; no per-folder selections or second confirmation in master mode. Persistent title data/saves remain unchecked and cannot be selected in master mode; use Advanced cleanup / reset saves for deliberate save deletion. Existing safety checks and build-pending state retained. Scope is detected paths only, not arbitrary drives or unknown custom paths. Rebuilding deleted executable and recompiling shaders can be necessary. Tests cover master selection including mixed cache/save classification. No deletion happens on upgrade or without local confirmation.
+
+## v0.7.3 — Manual launcher updates
+VIC-GUI no longer checks its own releases at startup or periodically. Use Update VIC-GUI to check manually. Per-profile engine update/build settings are unchanged; Open Releases remains available.
